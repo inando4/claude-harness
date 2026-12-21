@@ -1272,13 +1272,16 @@ def close_corrections(s):
 
 def reopen_publication(s):
     """Back to implementation: the PR stays open and receives the next approved commit."""
-    pub = s['publication']
-    if pub.get('phase') in {'awaiting_ci', 'awaiting_merge'}:
+    pub = s['publication']; integrates = runtime_module('synchronization').enabled(s)
+    if pub.get('phase') != 'prepared':
         for name, item in pub['repos'].items():
-            if not item.get('pr') or not item.get('commit'): continue
-            try: head = publication_module().remote_head(CoreContext(), item, pub['policy']['repositories'][name])
-            except (Blocked, OSError, subprocess.TimeoutExpired): continue  # Working offline is allowed; publishing checks it again.
-            require(head in {None, item['commit']}, 'El PR de '+name+' tiene commits que este trabajo no incluye y su próxima publicación no podría subir. '
+            if not item.get('pr') or not item.get('publishedCommit'): continue
+            try: state, head = github_module().position(CoreContext(), item, pub['policy']['repositories'][name])
+            except (Blocked, OSError, ValueError, KeyError, subprocess.TimeoutExpired): continue  # Offline or closed PR: publishing checks it again.
+            require(state != 'merged' or not integrates, 'El PR de '+name+' ya se fusionó y sync no admite una entrega parcial: este trabajo no puede volver a implementación. '
+                    'Lo que siga abierto se corrige con review-correction '+s['id']+'. Guarda el resto aparte para otro trabajo y termina este cierre con finalize '+s['id']+'.')
+            require(state == 'merged' or pub['phase'] == 'publishing' or head == item['publishedCommit'],
+                    'El PR de '+name+' tiene commits que este trabajo no incluye y su próxima publicación no podría subir. '
                     'Decide primero si se aceptan, con review-correction '+s['id']+'.')
     close_corrections(s)
     pub.update(handoff=False, phase='prepared')

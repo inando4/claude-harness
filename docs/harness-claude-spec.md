@@ -373,6 +373,7 @@ En modo conversacional Claude ejecuta los dos primeros y tú solo escribes en el
 | Migraciones cambiadas en el worktree | Se rechaza: `feedback` conserva los cambios y publica en el mismo PR tras verify, QA y aprobación |
 | Migraciones cambiadas en commits del PR | Se incorporan y el trabajo vuelve a implementación para repetir verify, QA y aprobación; consume un ciclo |
 | `feedback` o `recheck` con commits en el PR que el trabajo no incluye | Se detiene hasta decidir sobre ellos: la siguiente publicación no podría subir |
+| `feedback`, `recheck` o migraciones cuando otro PR del trabajo ya se fusionó | Se rechaza: `sync` no admite una entrega parcial. Lo que siga abierto se corrige con `review-correction`; el resto necesita otro trabajo |
 | La base remota avanzó | Primero `sync <id>`, que vuelve al flujo completo |
 
 Este camino no prueba la aplicación: la vista previa local sigue mostrando la versión anterior. Si el cambio altera un comportamiento que QA deba revisar, usa `feedback`.

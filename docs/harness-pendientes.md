@@ -18,7 +18,8 @@ Estado de la distribución pública: 21 de diciembre de 2026. Esta lista registr
 5. **Cierre local frente a publicación.** Con `publication.enabled: false`, `completed` indica cierre local y puede conservar el preview. La descripción de autorización todavía debe adaptarse mejor a ese modo; no inferir que existe un PR, que pasó CI o que se limpiaron recursos por ver ese estado.
 6. **Correcciones en un PR publicado.** El camino corto cubre un PR abierto cuyo historial solo avanza. Quedan casos sin una salida automática:
    - Un PR fusionado con commits que el trabajo no incorporó antes queda bloqueado. Se conserva todo; se cierra con `cancel` y se limpia a mano.
-   - Los commits subidos al PR mientras el trabajo está de nuevo en implementación no se adoptan. Hay que llevarlos a otra rama y dejar la del PR en el último commit publicado antes de volver a publicar.
+   - Los commits subidos al PR mientras el trabajo está de nuevo en implementación no se adoptan si la siguiente publicación también cambia ese repositorio. Hay que llevarlos a otra rama y dejar la del PR en el último commit publicado antes de volver a publicar.
+   - En una entrega de varios repositorios, si uno ya se fusionó no se puede volver a implementación. Si se fusiona mientras el trabajo está ahí, `sync` lo detiene y solo queda `cancel`.
    - Si la base remota avanza, aunque la corrección sea mínima, `sync` lleva al flujo completo con verify y QA.
    - Los commits del PR que añaden enlaces simbólicos o submódulos, o que eliminan la spec del trabajo, se rechazan hasta que otro commit lo corrija.
    - La vista previa local no se reconstruye con la corrección.

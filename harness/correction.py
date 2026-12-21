@@ -44,7 +44,9 @@ def gate(h,s):
     h.require(phase!='publishing','La publicación no terminó: retómala con finalize '+s['id']+' antes de corregir.')
     h.require(phase in WAITING and s['stage'] in WAITING|{'blocked'},
               'El trabajo volvió al flujo normal ('+s['stage']+'): corrige ahí y, tras verify, QA y aprobación, se publica en el mismo PR. '
-              'Si mientras tanto alguien subió commits a ese PR, llévalos a otra rama y deja la del PR en el último commit publicado.')
+              'Si alguien subió commits al PR abierto mientras tanto, llévalos a otra rama y deja la del PR en '+
+              ', '.join(v['publishedCommit'][:12]+(' ('+n+')' if len(pub['repos'])>1 else '') for n,v in pub['repos'].items() if v.get('publishedCommit'))+
+              '. Si el PR ya se fusionó, lleva lo pendiente a otro trabajo y cierra este con cancel.')
     h.finalization_module().authorized(h,s)
 
 
@@ -143,7 +145,8 @@ def plan(h,s):
             row['commits']=[printable(v) for v in mod.out(h,tree,'log','--first-parent','--format=%h %an: %s',row['from']+'..'+row['to']).splitlines()]
         h.require(row['tree']!=mod.out(h,tree,'rev-parse',item['base']+'^{tree}'),'La corrección deja el PR de '+name+' sin cambios respecto de su base: ciérralo o usa feedback.')
         row['paths']=changes(h,tree,row['from'],row['to'])
-        h.require(row['paths'],'La corrección de '+name+' no cambia el contenido publicado.')
+        # An empty commit pushed to run the CI again still has to be adopted: the PR already holds it.
+        h.require(row['paths'] or heads,'La corrección de '+name+' no cambia el contenido publicado.')
         lost=[p for p,(kind,_) in row['paths'].items() if kind=='D' and str(tree)==str(s['worktree']) and p in h.spec_paths(s)]
         h.require(not lost,'La corrección elimina la spec del trabajo ('+', '.join(lost)+'), que el cierre necesita: restáurala '+('en el worktree.' if edited else 'con otro commit en el PR.'))
         if heads:
@@ -152,6 +155,10 @@ def plan(h,s):
             row['writes'],row['overlays']=sync.planned_writes(h,item,row['from'],row['to'])
         rows[name]=row
     full=migrations_changed(h,s,rows)
+    if full and 'merged' in states.values() and sync.enabled(s):
+        raise h.Blocked('La corrección cambia migraciones y exige repetir QA, pero otro PR de este trabajo ya se fusionó y la entrega no se puede rehacer: necesita otro trabajo. '+
+                        ('Guárdala aparte y deja los archivos como se publicaron.' if edited else
+                         'Lleva esos commits a otra rama y deja la del PR en '+', '.join(r['from'][:12]+' ('+n+')' for n,r in rows.items())+'.'))
     h.require(not (full and edited),'La corrección cambia migraciones y este camino no repite QA. Regístrala con feedback: conserva el worktree y se publica en el mismo PR.')
     digest=hashlib.sha256(json.dumps([origin,{n:[r['from'],r['to']] for n,r in rows.items()}],sort_keys=True).encode()).hexdigest()
     for name,row in rows.items():
@@ -244,7 +251,7 @@ def deliver(h,s,value,confirmed):
     try:mod.publish(h,s)
     except Exception as error:
         s['stage']='blocked'
-        if s.get('blockedPhase')!='upstream':s['blockedPhase']='publishing'
+        if s.get('blockedPhase')!='upstream':s['blockedPhase']=pub['phase']
         s['finalizationError']=str(error);h.save(s,'publication_blocked');raise
 
 
@@ -271,7 +278,11 @@ def resume(h,s):
         return True
     adopt(h,s,record);settle(h,s)
     if record['review']=='full':
-        h.feedback(s,'Se incorporaron commits del PR que cambian migraciones ('+record['id']+'): revísalos y repite la verificación completa.')
+        try:h.feedback(s,'Se incorporaron commits del PR que cambian migraciones ('+record['id']+'): revísalos y repite la verificación completa.')
+        except h.Blocked as error:
+            # Another PR merged after the review: there is no full lane left, and these commits are already in the PR.
+            pub['phase']='awaiting_ci';h.save(s,'correction_published')
+            raise h.Blocked(str(error)+' Los commits confirmados siguen en el PR y sus migraciones no pasaron QA en este trabajo: revísalos antes de fusionar.')
         return False
     pub['phase']='awaiting_ci';s['stage']='awaiting_ci'
     for key in ('blockedPhase','finalizationError'):s.pop(key,None)
@@ -286,6 +297,14 @@ def adopt(h,s,record):
         if 'writes' not in part:continue
         item=s['publication']['repos'][name];tree=Path(item['worktree']);head=head_of(h,item);on_branch(h,item)
         h.require(head in {part['from'],part['to']},'Cambió HEAD en '+str(tree)+' mientras se incorporaban los commits del PR.')
+        for path,write in part['writes'].items():
+            current=sync.disk(h.safe_path(tree,path))
+            if current in (write['before'],write['after']):continue
+            # Restoring with Git may drop a local overlay or permissions: that is still the published content.
+            h.require(any(mod.as_frozen(h,tree,dict(item,tree=part[side]),path) for side in ('from','to')),
+                      'Se editó '+printable(path)+' en '+str(tree)+' antes de terminar de incorporar los commits confirmados. Guarda ese cambio aparte, '
+                      'deja el archivo como se publicó (con git checkout HEAD, o bórralo si es nuevo) y ejecuta finalize '+s['id']+'.')
+            write['before']=current
         sync.write_files(h,s,item,part['writes'])
         mod.git(h,tree,'update-ref','refs/heads/'+item['branch'],part['to'],head);mod.git(h,tree,'read-tree',part['to'])
         item['overlays'].update(part['overlays'])

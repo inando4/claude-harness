@@ -40,7 +40,7 @@ class CorrectionTests(unittest.TestCase):
     def edit(self,text='corrected backend',path='src/main/app.txt'):
         target=self.fx.back/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_text(text)
 
-    def push(self,*files,remove=(),force=None,ref='feat/test-one',merge=None):
+    def push(self,*files,remove=(),force=None,ref='feat/test-one',merge=None,empty=False):
         """Someone else pushes to the PR branch from their own clone."""
         with tempfile.TemporaryDirectory() as directory:
             clone=Path(directory)/'clone'
@@ -51,7 +51,7 @@ class CorrectionTests(unittest.TestCase):
             for path,text in files:
                 (clone/path).parent.mkdir(parents=True,exist_ok=True);(clone/path).write_text(text);self.fx.git(clone,'add','-f','--',path)
             for path in remove:self.fx.git(clone,'rm','-q','--',path)
-            if files or remove:self.fx.git(clone,'commit','-qm','Reviewer change')
+            if files or remove or empty:self.fx.git(clone,'commit','-q','--allow-empty','-m','Reviewer change')
             self.fx.git(clone,'push','-q',*(['--force'] if force else []),'origin',ref)
             return self.fx.git(clone,'rev-parse','HEAD')
 
@@ -106,6 +106,14 @@ class CorrectionTests(unittest.TestCase):
         self.assertNotIn('writes',self.s['corrections'][0]['repos']['back'])
         self.assertFalse(self.fx.git(self.fx.root,'for-each-ref','refs/harness-sync'))
         self.finish()
+
+    def test_an_empty_commit_that_reruns_the_ci_is_adopted(self):
+        head=self.push(empty=True);shown=self.confirm()['repositories']['back']
+        self.assertEqual((shown['fileCount'],shown['commitCount'],self.item()['commit']),(0,1,head));self.finish()
+
+    def test_a_file_deleted_in_the_pr_is_deleted_in_the_worktree(self):
+        self.push(remove=['e2e/test.js']);self.assertEqual(self.confirm()['repositories']['back']['files'],['D e2e/test.js (+0 -1)'])
+        self.assertFalse((self.fx.back/'e2e/test.js').exists());self.finish()
 
     def test_files_that_the_pr_stops_ignoring_are_reported_not_deleted(self):
         (self.fx.back/'target').mkdir();(self.fx.back/'target/report.txt').write_text('local output');self.push(('.gitignore','.harness/\n'))
@@ -267,6 +275,14 @@ class CorrectionTests(unittest.TestCase):
         with self.assertRaisesRegex(h.Blocked,'finalize'):self.review()
         self.assertFalse(self.tick());self.assertEqual((self.item()['commit'],self.s['corrections'][0]['status']),(head,'published'));self.finish()
 
+    def test_edits_after_an_interrupted_publication_point_to_the_right_exit(self):
+        self.edit();shown=self.review();self.say(shown['reply']);self.interrupted('publication_commit_back');self.edit('changed again')
+        with self.assertRaisesRegex(h.Blocked,'Repite review-correction'):self.tick()
+        self.confirm();h.feedback(self.s,'Something else');self.edit('approved version')
+        self.s.update(approval={'version':'approved'},stage='documenting',qa={'criteria':[]});self.fx.refreeze();self.edit('late change')
+        with self.assertRaisesRegex(h.Blocked,'Registra feedback'):self.fx.publish()
+        self.edit('approved version');self.fx.publish();self.finish()
+
     def test_failed_commit_hook_keeps_the_edits_and_can_be_reviewed_again(self):
         hook=self.fx.root/'.git/hooks/pre-commit';hook.write_text('#!/bin/sh\nexit 1\n');hook.chmod(0o755)
         self.edit();shown=self.review();self.say(shown['reply'])
@@ -363,6 +379,40 @@ class CorrectionTests(unittest.TestCase):
         self.assertEqual((self.item()['commit'],self.s['stage']),(self.published,'awaiting_merge'))
         self.confirm();h.feedback(self.s,'Something else');self.assertEqual((self.s['stage'],self.item()['publishedCommit']),('implementing',head))
 
+    def test_a_partly_merged_delivery_never_returns_to_implementation(self):
+        self.synchronized();self.states(back='open',front='merged');h.save(self.s,'fixture')
+        for back in (lambda:h.feedback(self.s,'Something else'),lambda:h.recheck(self.s)):
+            with self.assertRaisesRegex(h.Blocked,'ya se fusionó.*otro trabajo'):back()
+        self.reload();self.assertEqual((self.s['stage'],self.s['cycles']),('awaiting_merge',0))
+        self.migrations();self.edit('select 1;','migrations/V1.sql')
+        with self.assertRaisesRegex(h.Blocked,'necesita otro trabajo. Guárdala aparte'):self.review()
+        (self.fx.back/'migrations/V1.sql').unlink();head=self.push(('migrations/V1.sql','select 1;'))
+        with self.assertRaisesRegex(h.Blocked,'deja la del PR en '+self.published[:12]):self.review()
+        self.assertEqual((self.item()['commit'],self.remote()),(self.published,head))
+        self.push(force=self.published);self.edit();self.confirm()
+        self.assertFalse(self.tick());self.edit('too late');self.states()
+        with self.assertRaisesRegex(h.Blocked,'guárdalos aparte'):self.tick()
+        self.s.update(stage='blocked',blockedPhase='cleaning')
+        with self.assertRaisesRegex(h.Blocked,'termina este cierre con finalize'):h.feedback(self.s,'Something else')
+        self.edit();self.assertTrue(self.tick());self.assertEqual(self.s['stage'],'completed')
+
+    def test_a_sibling_merged_while_a_later_delivery_is_interrupted_does_not_ask_for_sync(self):
+        self.synchronized();h.feedback(self.s,'Something else');self.edit('second cycle')
+        self.s.update(approval={'version':'approved'},stage='documenting',qa={'criteria':[]});self.fx.refreeze()
+        with patch.object(self.fake,'ensure_pr',side_effect=h.Blocked('GitHub unavailable')),self.assertRaises(h.Blocked):self.fx.publish()
+        (self.fx.front/'merged.txt').write_text('own merge');self.fx.git(self.fx.front,'add','merged.txt');self.fx.git(self.fx.front,'commit','-qm','Merged PR');self.fx.git(self.fx.front,'push','-q','origin','main')
+        self.states(back='open',front='merged');self.assertFalse(self.tick());self.assertEqual(self.s['stage'],'awaiting_merge')
+        self.states();self.assertTrue(self.tick())
+
+    def test_a_sibling_merged_after_confirming_migrations_leaves_the_decision_to_the_user(self):
+        self.synchronized();self.migrations();h.save(self.s,'fixture')
+        head=self.push(('migrations/V1.sql','select 1;'));shown=self.review();self.say(shown['reply'])
+        with patch.object(self.mod,'void',side_effect=KeyboardInterrupt),self.assertRaises(KeyboardInterrupt):self.mod.accept(self.ctx,self.s)
+        self.states(back='open',front='merged');h.finalization_module().worker(self.ctx,self.s['id']);self.reload()
+        self.assertEqual((self.s['stage'],self.s['blockedPhase'],self.item()['commit'],self.s['corrections'][0]['status']),('blocked','awaiting_ci',head,'published'))
+        self.assertIn('no pasaron QA en este trabajo',self.s['finalizationError'])
+        self.assertFalse(self.tick());self.states();self.assertTrue(self.tick())
+
     def test_feedback_works_without_a_connection(self):
         remote=self.fx.root/'.harness/remote-back.git';remote.rename(remote.with_suffix('.offline'))
         h.feedback(self.s,'Something else');self.assertEqual((self.s['stage'],self.item()['publishedCommit']),('implementing',self.published))
@@ -373,6 +423,13 @@ class CorrectionTests(unittest.TestCase):
         self.s.update(approval={'version':'approved'},stage='documenting',qa={'criteria':[]});self.fx.refreeze()
         with self.assertRaisesRegex(h.Blocked,'deja la del PR en '+self.published[:12]):self.fx.publish()
         self.assertEqual(self.remote(),head);self.push(force=self.published);self.fx.publish();self.finish()
+
+    def test_commits_pushed_during_a_later_cycle_are_adopted_when_the_job_adds_none_there(self):
+        h.feedback(self.s,'Something else');head=self.push(('src/main/new.txt','added'));(self.fx.web/'app.txt').write_text('corrected frontend')
+        self.s.update(approval={'version':'approved'},stage='documenting',qa={'criteria':[]});self.fx.refreeze();self.fx.publish()
+        self.assertEqual(self.s['stage'],'awaiting_ci')
+        with self.assertRaisesRegex(h.Blocked,'remote changed'):self.tick()
+        self.assertEqual(self.confirm()['origin'],'pull_request');self.assertEqual(self.item()['commit'],head);self.finish()
 
     def test_partly_delivered_correction_keeps_what_reached_its_pr(self):
         hook=self.fx.front/'.git/hooks/pre-push';hook.write_text('#!/bin/sh\nexit 1\n');hook.chmod(0o755)
@@ -391,6 +448,18 @@ class CorrectionTests(unittest.TestCase):
         with self.assertRaisesRegex(h.Blocked,'No hay nada que corregir'):self.review()
         self.reload();self.assertIn('ya estaba en su PR',self.s['finalizationError']);self.assertEqual(self.s['corrections'][0]['status'],'published')
         self.finish()
+
+    def test_edits_made_while_an_adoption_was_interrupted_are_never_overwritten(self):
+        ignored=self.fx.back/'.gitignore';added=self.fx.back/'src/main/new.txt'
+        head=self.push(('.gitignore','logs/\n'+self.fx.git(self.fx.root,'show','main:.gitignore')+'\n'),('src/main/new.txt','added'))
+        shown=self.review();self.say(shown['reply'])
+        with patch.object(self.mod,'void',side_effect=KeyboardInterrupt),self.assertRaises(KeyboardInterrupt):self.mod.accept(self.ctx,self.s)
+        self.reload();ignored.write_text('mine/\n'+ignored.read_text());added.write_text('mine')
+        for path,restore in ((ignored,lambda:self.fx.git(self.fx.back,'checkout','HEAD','--','.gitignore')),(added,added.unlink)):
+            with self.assertRaisesRegex(h.Blocked,'Se editó .*'+path.name+'.*finalize'):self.tick()
+            self.assertIn('mine',path.read_text());restore()
+        self.assertFalse(self.tick());self.assertEqual((self.item()['commit'],self.s['stage'],added.read_text()),(head,'awaiting_merge','added'))
+        self.assertTrue(ignored.read_text().startswith('logs/'));self.assertIn('.harness-parent.json',ignored.read_text());self.finish()
 
     def test_unused_confirmation_dies_with_feedback(self):
         self.edit();shown=self.review();self.say(shown['reply']);h.feedback(self.s,'Something bigger')

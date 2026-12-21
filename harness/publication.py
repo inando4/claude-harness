@@ -326,7 +326,9 @@ def freeze(h,s):
     h.save(s,'publication_frozen')
 
 
-def unchanged(h,s,advice='Conserva el trabajo; con el PR abierto usa review-correction o registra feedback.'):
+def unchanged(h,s,advice=None):
+    advice=advice or (('Repite review-correction' if h.pending_correction(s) else 'Registra feedback')+
+                      ' para incluir ese cambio, o deja esos archivos como estaban y ejecuta finalize '+s['id']+'.')
     for item in s['publication']['repos'].values():
         if item.get('worktreeRemoved'):continue
         tree=Path(item['worktree'])
@@ -370,7 +372,8 @@ def publish(h,s):
     realign(h,s)
     unchanged(h,s)
     if h.runtime_module('synchronization').enabled(s):
-        states=[h.github_module().cleanup_pr(h,v,pub['policy']['repositories'][n]) for n,v in pub['repos'].items() if v.get('pr') and v.get('pushed')]
+        # Merging an own PR also moves its base: that is not a new base to integrate.
+        states=[h.github_module().position(h,v,pub['policy']['repositories'][n])[0] for n,v in pub['repos'].items() if v.get('pr')]
         if 'merged' not in states:h.runtime_module('synchronization').guard(h,s)
     github=h.github_module()
     # Validate every repository before the first remote mutation.
@@ -395,7 +398,8 @@ def publish(h,s):
         if not item['changed']:continue
         policy=pub['policy']['repositories'][name]
         if item.get('pr') and item.get('publishedCommit')==item['commit']:
-            github.cleanup_pr(h,item,policy)
+            # Nothing to push. If others added commits, the CI wait reports them, where review-correction can take them in.
+            github.position(h,item,policy)
             continue
         # A closed or merged PR takes no more commits; asked again because commit hooks can be slow.
         if not correction or correction.accepts(h,s,name):

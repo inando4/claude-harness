@@ -264,7 +264,8 @@ def sync(h,s,after=None):
         for name,item in s['publication']['repos'].items():
             if item.get('pr'):
                 h.require(h.github_module().cleanup_pr(h,published(item),s['publication']['policy']['repositories'][name])!='merged',
-                          'Un PR de este trabajo ya se fusionó; requiere revisar la entrega parcial antes de integrar más cambios.')
+                          'Un PR de este trabajo ya se fusionó; requiere revisar la entrega parcial antes de integrar más cambios. '
+                          'Si el trabajo ya volvió a implementación, lleva lo pendiente a otro trabajo y ciérralo con cancel.')
         begin(h,s,current)
     transaction=record['transaction']
     h.require(set(transaction['repos'])=={n for n in transaction['targets'] if record['bases'][n]!=transaction['targets'][n]},
