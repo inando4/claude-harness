@@ -36,7 +36,9 @@ def conversation_settings(target):
     for rule in ('Bash(*harness.py approve*)', 'Bash(*harness/conversation.py*)',
                  'Edit(**/harness/conversation.py)', 'Write(**/harness/conversation.py)',
                  'Edit(**/harness/spec_readiness.py)', 'Write(**/harness/spec_readiness.py)',
+                 'Edit(**/harness/correction.py)', 'Write(**/harness/correction.py)',
                  'Edit(**/state.json)', 'Write(**/state.json)',
+                 'Edit(**/correction-consent.json)', 'Write(**/correction-consent.json)',
                  'Read(**/secrets.json)', 'Read(**/.env*)'):
         if rule not in deny: deny.append(rule)
     return (json.dumps(value, indent=2, ensure_ascii=False) + '\n').encode()

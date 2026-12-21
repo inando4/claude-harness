@@ -1,6 +1,6 @@
 # Limitaciones y pendientes conocidos
 
-Estado de la distribución pública: 16 de octubre de 2026. Esta lista registra trabajo pendiente; no implica que las correcciones estén implementadas ni autoriza cambios en instalaciones existentes.
+Estado de la distribución pública: 21 de diciembre de 2026. Esta lista registra trabajo pendiente; no implica que las correcciones estén implementadas ni autoriza cambios en instalaciones existentes.
 
 ## Compatibilidad
 
@@ -16,6 +16,14 @@ Estado de la distribución pública: 16 de octubre de 2026. Esta lista registra 
 3. **Preflight y diagnóstico de infraestructura.** Ampliar detección temprana de outputs enlazados, tests omitidos, colisiones de versiones de migración y residuos de compilación. Mejorar la clasificación de fallos de infraestructura durante checks para evitar consumir ciclos como si fueran errores del producto.
 4. **Contexto inicial de QA.** La primera captura puede producir un delta de archivos demasiado amplio. Compararla con la base real del trabajo reduciría lecturas sin sustituir la comprobación de evidencia vigente.
 5. **Cierre local frente a publicación.** Con `publication.enabled: false`, `completed` indica cierre local y puede conservar el preview. La descripción de autorización todavía debe adaptarse mejor a ese modo; no inferir que existe un PR, que pasó CI o que se limpiaron recursos por ver ese estado.
+6. **Correcciones en un PR publicado.** El camino corto cubre un PR abierto cuyo historial solo avanza. Quedan casos sin una salida automática:
+   - Un PR fusionado con commits que el trabajo no incorporó antes queda bloqueado. Se conserva todo; se cierra con `cancel` y se limpia a mano.
+   - Los commits subidos al PR mientras el trabajo está de nuevo en implementación no se adoptan. Hay que llevarlos a otra rama y dejar la del PR en el último commit publicado antes de volver a publicar.
+   - Si la base remota avanza, aunque la corrección sea mínima, `sync` lleva al flujo completo con verify y QA.
+   - Los commits del PR que añaden enlaces simbólicos o submódulos, o que eliminan la spec del trabajo, se rechazan hasta que otro commit lo corrija.
+   - La vista previa local no se reconstruye con la corrección.
+   - Un check obligatorio que quede en rojo después de fusionar impide la limpieza hasta que pase.
+7. **Registro de eventos.** Las consultas de CI y PR escriben un evento cada vez, aunque nada cambie. Solo los checks no obligatorios se registran por cambio.
 
 ## Validación y evolución
 

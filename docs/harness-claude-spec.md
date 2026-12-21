@@ -1,6 +1,6 @@
 # Harness de Claude — guía y agentes
 
-**Distribución pública · 2026-10-17.** Claude Code nativo, una spec por conversación, subagentes por etapa y controlador Python. El modo predeterminado conserva la conversación donde escribes `/harness specs/Ready/mi-feature.md`, incluida la aprobación humana. El modo anterior de sesión gestionada queda como opción técnica.
+**Distribución pública · 2026-12-21.** Claude Code nativo, una spec por conversación, subagentes por etapa y controlador Python. El modo predeterminado conserva la conversación donde escribes `/harness specs/Ready/mi-feature.md`, incluida la aprobación humana. El modo anterior de sesión gestionada queda como opción técnica.
 
 Modelo y esfuerzo: `/harness` y los agentes de implementación, QA y documentación declaran `model: inherit`: usan el modelo activo de la sesión principal. Al invocar o reanudar agentes no se pasa un modelo explícito. Los archivos declaran `effort: xhigh`; cambiar el modelo no cambia esta preferencia y los niveles disponibles dependen del modelo.
 
@@ -41,6 +41,7 @@ Cada instalación tiene un controlador en un repositorio principal (normalmente 
 | [Conversación y consentimiento](../harness/conversation.py) | Vincular sesión, solicitar revisión y registrar la respuesta explícita del usuario |
 | [Autorización de specs](../harness/spec_readiness.py) | Borrador por defecto, permiso por versión y comprobación antes de preparar recursos |
 | [Carpetas de specs](../harness/spec_layout.py) | Movimientos de archivos/carpetas, enlaces, colisiones y respaldo privado |
+| [Corrección del PR](../harness/correction.py) | Corregir un PR ya publicado: contenido exacto, confirmación, barreras y reanudación |
 | [Chrome de QA](../harness/browser_mcp.py) | Lanzar MCP aislado y fijado a la versión del proyecto solo para QA |
 | [Setup asistido](../.claude/skills/harness/setup.md) | Instrucciones de descubrimiento y configuración para Claude |
 | [Soporte de setup](../harness/setup_project.py) | Inspección, validación, snapshot autorizado e inicio simplificado |
@@ -226,6 +227,8 @@ Internamente, `review <id> --session-id "${CLAUDE_SESSION_ID}"` prepara la solic
 
 Los trabajos antiguos sin vínculo conversacional conservan `approve <id> --version <huella>` en terminal interactiva.
 
+Con el PR ya abierto, lo que marque el CI o un análisis externo se puede [corregir en el mismo PR](#corregir-en-el-mismo-pr) con otra frase, `CORREGIR <código>`.
+
 Solo entonces actúa el documentalista: actualiza lo afectado en `/docs`, specs canónicas en `/specs` y referencias de `CLAUDE.md`. Un documento nuevo exige una necesidad duradera sin ubicación adecuada. `finish` comprueba que el producto aprobado no cambió y valida enlaces locales de los documentos editados. Un enlace que sale del repositorio, por ejemplo a un repo hermano, se resuelve desde el checkout original y no desde el worktree del trabajo. Para trabajos nuevos con `publication.enabled`, `finish` crea el commit y un PR por repositorio con cambios, espera CI y la fusión manual de todos los PR, y entonces limpia el entorno local. La aprobación incluye este cierre y se explica al pedir la confirmación. No hay merge ni despliegue automático. Los trabajos anteriores sin inventario de publicación mantienen su cierre conservando el entorno.
 
 ## 5. Qué comprueba el controlador
@@ -239,11 +242,11 @@ Solo entonces actúa el documentalista: actualiza lo afectado en `/docs`, specs 
 - **QA:** exige versión vigente, criterios con evidencia, reporte sin hallazgos pendientes, declaración de Chrome visible/inspección visual/migraciones y archivos de evidencia existentes. El reporte exige `exploration` y `repeatableE2E` separados; no acepta exploración MCP como única prueba E2E. Estos controles no demuestran por sí solos que el agente cubrió todos los criterios: revisa el reporte. Los tests que añada QA requieren repetir comprobaciones antes de su pass final.
 - **Aprobación:** huella de archivos nuevos/modificados/eliminados, configuración, snapshot, conexión e historial de migración. Cambiar el producto después de QA impide aprobar hasta revalidar. La documentación espera confirmación interactiva del usuario.
 
-Secuencia: `preparing → implementing → checking → ready_for_qa → qa → awaiting_human_approval → documenting → publishing → awaiting_ci → awaiting_merge → cleaning → completed`. Fallos producen `blocked`, correcciones vuelven a implementación y al agotar intentos se pasa a `paused`. Son quince ciclos por defecto contando fallos de tests/producto, reportes QA `fail` y feedback. Preguntas, QA `blocked`, timeouts detectados y fallos de migración/infraestructura no consumen ciclos; requieren resolver el impedimento, sin reintentos automáticos. No se mide todavía un presupuesto acumulado de tokens por trabajo.
+Secuencia: `preparing → implementing → checking → ready_for_qa → qa → awaiting_human_approval → documenting → publishing → awaiting_ci → awaiting_merge → cleaning → completed`. Fallos producen `blocked`, correcciones vuelven a implementación y al agotar intentos se pasa a `paused`. Una corrección confirmada en un PR publicado solo vuelve a `awaiting_ci`. Son quince ciclos por defecto contando fallos de tests/producto, reportes QA `fail` y feedback. Preguntas, QA `blocked`, timeouts detectados y fallos de migración/infraestructura no consumen ciclos; requieren resolver el impedimento, sin reintentos automáticos. No se mide todavía un presupuesto acumulado de tokens por trabajo.
 
 ### Recuperar una conversación
 
-Si Claude continúa con otro ID, cierra primero la conversación anterior y sus agentes y escribe `/harness recover <id>` en la nueva sesión. El controlador comprueba que el trabajo no tenga otra conversación activa y entrega una frase `RECUPERAR <id> <código>`. Solo tu mensaje exacto autoriza transferirlo. Se conserva el trabajo, QA y sus evidencias; se invalida la frase APROBAR antigua. Para aprobar, se emite otra revisión después de validar versión y preview. Si no puede comprobarse el cierre de la sesión anterior, reanúdala con `claude --resume <id-sesión>`; no se reasocian trabajos por carpeta ni se editan hashes.
+Si Claude continúa con otro ID, cierra primero la conversación anterior y sus agentes y escribe `/harness recover <id>` en la nueva sesión. El controlador comprueba que el trabajo no tenga otra conversación activa y entrega una frase `RECUPERAR <id> <código>`. Solo tu mensaje exacto autoriza transferirlo. Se conserva el trabajo, QA y sus evidencias; se invalidan las frases APROBAR o CORREGIR antiguas. Para aprobar, se emite otra revisión después de validar versión y preview. También se admite mientras se espera CI o tu merge, por ejemplo para corregir el PR desde otra conversación. Si no puede comprobarse el cierre de la sesión anterior, reanúdala con `claude --resume <id-sesión>`; no se reasocian trabajos por carpeta ni se editan hashes.
 
 ### Verificación incremental y diagnóstico
 
@@ -295,6 +298,9 @@ La actualización se bloquea si hay cualquier trabajo abierto. Conserva `harness
 | Migración falló o cambió tras aplicarse | Tú ejecutas `reset-db <id>`, confirmas `RESTAURAR <id>` y verificas desde el mismo snapshot |
 | Límite agotado | Tú decides si ejecutar `extend <id> --cycles 5`; confirmar `AMPLIAR <id>` |
 | QA no converge en un criterio | Tú registras el alcance con `decision <id> "texto"`; confirmar `DECIDIR <id>` |
+| CI fallido por el cambio, o un check no obligatorio en rojo que quieres arreglar | Con el PR abierto, corregir en el worktree y `review-correction <id>`; confirmar `CORREGIR <código>` |
+| Alguien subió commits al PR | `review-correction <id>` los muestra; confirmar `CORREGIR <código>` para aceptarlos |
+| CI fallido por algo ajeno al cambio | Relanzarlo en GitHub y ejecutar `finalize <id>` |
 | Interrupción durante preparación | Inspeccionar estado/logs; cancelar y limpiar recursos propios antes de preparar con un ID nuevo |
 | Trabajo abandonado | Detener primero su sesión desde `claude agents`, después `cancel <id>` |
 | Ya terminaste de revisar | Detener la sesión y ejecutar `cleanup <id>`; confirmar `ELIMINAR-CLON <id>` |
@@ -341,6 +347,39 @@ python3 harness/harness.py finalize <id>
 Un PR abierto sobre la revisión publicada mantiene el trabajo en espera; solo todos los PR fusionados de forma verificable permiten limpiar. Un PR cerrado sin fusionar bloquea. Para merge, squash y rebase se comprueba el resultado de la fusión en la rama destino, por lo que puede haberse eliminado la rama remota de la funcionalidad. Si GitHub elimina la asociación del workflow al PR tras el merge, se verifica la ejecución previamente identificada o sus metadatos completos de commit/rama/repositorio/fechas; se consulta su resultado actual, sin aceptar un éxito antiguo tras un rerun fallido. Véase el [contrato de PR de GitHub](https://docs.github.com/en/rest/pulls/pulls).
 
 Solo con todos los PR fusionados y CI válidos se comprueba el respaldo remoto exacto y se retiran la sesión solo si es gestionada por el modo independiente, previews, contenedor/volumen etiquetados del clon, worktrees y ramas locales de ese trabajo. Las ramas remotas, PR, snapshot autorizado, conversación y evidencias permanecen. Las specs de entrada copiadas y sin seguimiento se respaldan al preparar en `artifacts/input-specs/`; una copia ignorada solo se puede retirar si su contenido y su respaldo conservan el hash registrado. Esto no convierte `/specs` en una carpeta desechable. Archivos ignorados desconocidos, copias modificadas, respaldos ausentes o cambios locales posteriores bloquean el borrado. Si la limpieza se interrumpe, se retoma por checkpoints; una corrección después de empezar a retirar el entorno requiere un trabajo nuevo.
+
+### Corregir en el mismo PR
+
+Un análisis externo, como SonarCloud, suele terminar después del workflow y queda fuera de `workflows` y `requiredChecks`. Mientras espera CI o tu merge, el controlador anota los checks no obligatorios en rojo con su nombre, detalle y enlace. Aparecen en `status`, `show` y `brief`, y se registran solo cuando cambian. No bloquean: tú decides si se corrigen o si fusionas igual.
+
+Con el PR abierto y el trabajo en `awaiting_ci`, `awaiting_merge` o bloqueado por esa espera (por ejemplo, CI fallido), se corrige sin abrir otro PR ni repetir `verify`, QA y aprobación. Hay dos orígenes, uno por vez:
+
+- **Cambios en el worktree del trabajo**, sin commit, hechos por el implementador o por ti. El controlador crea el commit y lo sube a la misma rama.
+- **Commits que alguien ya subió a la rama del PR**, incluido el botón «Update branch» de GitHub. El controlador lleva el worktree a ese commit.
+
+```bash
+python3 harness/harness.py review-correction <id> --session-id <conversación>  # muestra el contenido exacto; no sube nada
+python3 harness/harness.py accept-correction <id>                              # después de tu frase CORREGIR <código>
+python3 harness/harness.py approve-correction <id>                             # variante en tu terminal: confirma CORREGIR <id>
+```
+
+En modo conversacional Claude ejecuta los dos primeros y tú solo escribes en el chat la frase que te muestra. Vale únicamente para los commits y el contenido mostrados: si algo cambia antes de aceptarla, caduca. El diff completo queda en `.harness/runs/<id>/artifacts/corrections/`. Al confirmar, el trabajo vuelve a `awaiting_ci` con un plazo de CI nuevo y sigue solo hasta tu merge y la limpieza. No consume un ciclo. Nadie repite la verificación completa en local: el CI del PR la hace y sigue siendo obligatorio.
+
+| Caso | Qué ocurre |
+|---|---|
+| Cambios en el worktree y, además, commits nuevos en el PR | Se detiene: primero se aceptan los commits y después se vuelven a aplicar los cambios |
+| PR reescrito con force-push, cerrado o ya fusionado | Se rechaza |
+| Archivos internos o sensibles, o una clave privada, en cualquiera de los commits | Se rechaza hasta retirarlos de la rama |
+| Migraciones cambiadas en el worktree | Se rechaza: `feedback` conserva los cambios y publica en el mismo PR tras verify, QA y aprobación |
+| Migraciones cambiadas en commits del PR | Se incorporan y el trabajo vuelve a implementación para repetir verify, QA y aprobación; consume un ciclo |
+| `feedback` o `recheck` con commits en el PR que el trabajo no incluye | Se detiene hasta decidir sobre ellos: la siguiente publicación no podría subir |
+| La base remota avanzó | Primero `sync <id>`, que vuelve al flujo completo |
+
+Este camino no prueba la aplicación: la vista previa local sigue mostrando la versión anterior. Si el cambio altera un comportamiento que QA deba revisar, usa `feedback`.
+
+`corrections`, en `show` y `brief`, conserva qué se corrigió, desde y hasta qué commit, y quién lo confirmó. Si la subida se interrumpe o falla GitHub, `finalize <id>` la retoma sin otra confirmación. Si un hook de Git rechaza el contenido, corrígelo y repite `review-correction`: retira lo que no llegó al PR y conserva los cambios en disco. `feedback`, `recheck` y `sync` anulan una confirmación sin usar.
+
+Antes de añadir un análisis a `requiredChecks`, ten en cuenta que un check obligatorio en rojo también impide la limpieza después de fusionar, hasta que pase.
 
 ### Suites E2E opcionales
 

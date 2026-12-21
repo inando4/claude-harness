@@ -153,13 +153,19 @@ def atomic(path, data):
 
 
 @contextmanager
-def lock(name='registry', blocking=True):
+def lock(name='registry', blocking=True, wait=0):
+    """wait: seconds to keep trying a non-blocking lock that is only held briefly."""
     STORE.mkdir(exist_ok=True, mode=0o700)
+    deadline = time.monotonic() + wait if wait else None
     with (STORE / (name + '.lock')).open('a') as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
-        except BlockingIOError:
-            raise Blocked('Ya hay una operación activa para este trabajo.')
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+                break
+            except BlockingIOError:
+                if deadline is None or time.monotonic() >= deadline:
+                    raise Blocked('Ya hay una operación activa para este trabajo.')
+                time.sleep(.2)
         yield
 
 
@@ -233,6 +239,38 @@ def spec_paths(s):
     return [s.get('specStatusInputs',{}).get(p,{}).get('stagedPath',p) for p in s.get('specs',[])]
 
 
+def pending_correction(s):
+    """A correction the user confirmed that has not finished reaching its PR."""
+    return next((v for v in s.get('corrections', []) if v['status'] == 'publishing'), None)
+
+
+def pull_requests(s):
+    """Published PRs with their red optional checks and the corrections the user confirmed."""
+    pub = s.get('publication') or {}
+    result = {}
+    for name, item in pub.get('repos', {}).items():
+        if not item.get('pr'): continue
+        optional = item.get('optionalChecks') or {}
+        current = item.get('commit') or item.get('publishedCommit')
+        result[name] = {'number': item['pr'].get('number'), 'url': item['pr'].get('url'), 'commit': current,
+                        'state': item.get('prState'), 'ci': (item.get('ci') or {}).get('status'),
+                        'repository': (item.get('github') or {}).get('repository'),
+                        'redOptionalChecks': optional.get('failed', []) if optional.get('commit') == current else []}
+    if not result: return None
+    history = [{**{k: v.get(k) for k in ('id', 'origin', 'status', 'review', 'confirmed')},
+                'repositories': {name: {**{k: part[k] for k in ('from', 'to', 'fileCount', 'withdrawn') if k in part},
+                                        'files': part['files'][:20]} for name, part in v['repos'].items()}}
+               for v in s.get('corrections', [])]
+    value = {'phase': pub.get('phase'), 'error': s.get('finalizationError'), 'pullRequests': result, 'corrections': history}
+    if s['stage'] not in DONE and any(v['redOptionalChecks'] for v in result.values()):
+        value['notice'] = ('Hay checks no obligatorios en rojo. No impiden fusionar: el usuario decide si se corrigen en el mismo PR '
+                           '(review-correction) o si fusiona igual.')
+    if pending_correction(s):
+        value['recovery'] = ('Corrección '+pending_correction(s)['id']+' confirmada y sin terminar: finalize '+s['id']+' la retoma. '
+                             'Si hay que cambiar su contenido, corrígelo y repite review-correction.')
+    return value
+
+
 def diagnostic(s):
     value=public(s)
     value['specs']=spec_paths(s)
@@ -243,6 +281,10 @@ def diagnostic(s):
     if s.get('publication'):
         value['publication']={'phase':s['publication'].get('phase'),'lastPollAt':s['publication'].get('lastPollAt'),
             'error':s.get('finalizationError'),'repositories':{k:{field:v.get(field) for field in ('commit','pr','prState','ci','worktreeRemoved','branchRemoved')} for k,v in s['publication']['repos'].items()}}
+        published=pull_requests(s)
+        if published:
+            for name,row in published['pullRequests'].items():value['publication']['repositories'][name]['redOptionalChecks']=row['redOptionalChecks']
+            value['publication'].update({k:published[k] for k in ('corrections','notice','recovery') if published.get(k)})
         worker=s['publication'].get('worker')
         alive=bool(worker and worker.get('start') and process_identity(worker['pid'])==worker['start'])
         value['publication']['workerStatus']='running' if alive else 'stopped' if worker else 'unknown'
@@ -1099,6 +1141,7 @@ def brief(s):
     value['qaCheckpoint']=runtime_module('qa_context').checkpoint_brief(CoreContext(),s)
     value['feedback']=s.get('feedback')
     value['scopeDecisions']=s.get('scopeDecisions',[])
+    value['publication']=pull_requests(s)
     value['specCompletion']=s.get('specCompletion')
     value['bases']={n:v.get('base') for n,v in s.get('repositories',{}).items()}
     value['checks']={k:{f:v.get(f) for f in ('status','summary','attempt')} for k,v in s.get('receipts',{}).items()}
@@ -1168,6 +1211,8 @@ def finish(s):
     require_job_config(s)
     runtime_module('synchronization').guard(CoreContext(),s)
     retrying=s['stage']=='blocked' and s.get('blockedPhase')=='publishing'
+    require(not (retrying and pending_correction(s)), 'Hay una corrección del PR confirmada y sin terminar: retoma con finalize '+s['id']+
+            ', o revísala otra vez con review-correction si hay que cambiar su contenido.')
     require((s['stage']=='documenting' or retrying) and s.get('approval'), 'Falta aprobación humana.')
     require(job_fingerprint(s, product_only=True) == s['productBaseline'], 'Documentación cambió el producto: revalidar.')
     if not retrying:runtime_module('spec_status').stage_tracked(CoreContext(),s)
@@ -1220,16 +1265,33 @@ def public(s):
             'dbPort', 'ports', 'schema', 'snapshotSha256', 'testAccount', 'cycles', 'specCompletion', 'approvedCandidate', 'sessionId', 'backgroundId', 'conversation')}
 
 
+def close_corrections(s):
+    """The full lane takes over an unfinished correction and voids its unused confirmation."""
+    if s.get('corrections') or s.get('correctionRequest'): runtime_module('correction').release(CoreContext(), s)
+
+
+def reopen_publication(s):
+    """Back to implementation: the PR stays open and receives the next approved commit."""
+    pub = s['publication']
+    if pub.get('phase') in {'awaiting_ci', 'awaiting_merge'}:
+        for name, item in pub['repos'].items():
+            if not item.get('pr') or not item.get('commit'): continue
+            try: head = publication_module().remote_head(CoreContext(), item, pub['policy']['repositories'][name])
+            except (Blocked, OSError, subprocess.TimeoutExpired): continue  # Working offline is allowed; publishing checks it again.
+            require(head in {None, item['commit']}, 'El PR de '+name+' tiene commits que este trabajo no incluye y su próxima publicación no podría subir. '
+                    'Decide primero si se aceptan, con review-correction '+s['id']+'.')
+    close_corrections(s)
+    pub.update(handoff=False, phase='prepared')
+    for item in pub['repos'].values():
+        for key in ('tree', 'inventory', 'headBefore', 'commit', 'changed', 'ci', 'pushed'): item.pop(key, None)
+
+
 def feedback(s, message):
     release_browser(s)
     require(s['stage'] not in {'cancelled', 'preparing'}, 'No se puede corregir desde esta etapa.')
     require(not s.get('publication') or s['stage'] not in {'cleaning','completed'},'El cierre está limpiando o ya terminó; prepara otro trabajo.')
     require(not any(v.get('removalStarted') for v in s.get('publication',{}).get('repos',{}).values()),'Limpieza parcial: reanuda finalize; las correcciones requieren otro trabajo.')
-    if s.get('publication'):
-        s['publication']['handoff']=False
-        s['publication']['phase']='prepared'
-        for item in s['publication']['repos'].values():
-            for key in ('tree','inventory','headBefore','commit','changed','ci','pushed') :item.pop(key,None)
+    if s.get('publication'): reopen_publication(s)
     s['cycles'] += 1
     s['stage'] = 'implementing' if s['cycles'] < s.get('maxCycles', config()['maxCorrectionCycles']) else 'paused'
     s.pop('reviewRequest', None)
@@ -1309,11 +1371,8 @@ def recheck(s):
     release_browser(s)
     require(not s.get('publication') or s['stage'] not in {'cleaning','completed'},'Entorno retirado o retirándose; prepara otro trabajo.')
     require(not any(v.get('removalStarted') for v in s.get('publication',{}).get('repos',{}).values()),'Limpieza parcial: reanuda finalize; las correcciones requieren otro trabajo.')
-    if s.get('publication'):
-        s['publication']['handoff']=False;s['publication']['phase']='prepared'
-        for item in s['publication']['repos'].values():
-            for key in ('tree','inventory','headBefore','commit','changed','ci','pushed'):item.pop(key,None)
     require(s['stage'] not in {'preparing', 'cancelled', 'paused'}, 'No se puede revalidar desde esta etapa.')
+    if s.get('publication'): reopen_publication(s)
     s.pop('reviewRequest', None)
     s.pop('userConsent', None)
     s.pop('approval', None)
@@ -1492,10 +1551,11 @@ def main():
     p.add_argument('--schema')
     p.add_argument('--safe-snapshot', action='store_true')
     p.add_argument('--test-account', help='Identificador de cuenta sintética; nunca contraseña.')
-    for name in ('show', 'brief', 'review', 'accept-review', 'recover', 'accept-recovery', 'metrics', 'qa-template', 'qa-checkpoint', 'qa-check', 'verify', 'recheck', 'graph', 'qa-start', 'qa-result', 'approve', 'finish', 'feedback', 'launch', 'cancel', 'stop', 'reset-db', 'cleanup', 'extend', 'decision', 'repair-flyway-network', 'finalize', 'resume-runtime', 'sync'):
+    for name in ('show', 'brief', 'review', 'accept-review', 'recover', 'accept-recovery', 'metrics', 'qa-template', 'qa-checkpoint', 'qa-check', 'verify', 'recheck', 'graph', 'qa-start', 'qa-result', 'approve', 'review-correction', 'accept-correction', 'approve-correction', 'finish', 'feedback', 'launch', 'cancel', 'stop', 'reset-db', 'cleanup', 'extend', 'decision', 'repair-flyway-network', 'finalize', 'resume-runtime', 'sync'):
         p = sub.add_parser(name)
         p.add_argument('job')
         if name in {'review', 'recover', 'accept-recovery'}: p.add_argument('--session-id', required=True)
+        if name == 'review-correction': p.add_argument('--session-id', help='Conversación del trabajo; en la terminal usa approve-correction.')
         if name == 'sync':p.add_argument('--after',help='Esperar una dependencia explícita del mismo proyecto antes de integrar.')
         if name == 'verify': p.add_argument('--force',action='store_true')
         if name in {'qa-result','qa-check','qa-checkpoint'}: p.add_argument('report')
@@ -1532,9 +1592,9 @@ def main():
         print(json.dumps([diagnostic(json.loads(p.read_text())) for p in (STORE / 'runs').glob('*/state.json')], indent=2, ensure_ascii=False))
         return 0
     if a.command in {'recover', 'accept-recovery'}:
-        # Registry first: assignment cannot race another start/recovery. A job
-        # operation already holding its lock makes recovery fail instead of waiting.
-        with lock(), lock('job-' + jobdir(a.job).name, blocking=False):
+        # Registry first: assignment cannot race another start/recovery. A long job
+        # operation makes recovery fail; the closure only holds the job while it polls.
+        with lock(), lock('job-' + jobdir(a.job).name, blocking=False, wait=10):
             s = load(a.job); module = runtime_module('conversation')
             action = module.recover_request if a.command == 'recover' else module.accept_recovery
             print(json.dumps(action(CoreContext(), s, a.session_id), ensure_ascii=False))
@@ -1543,7 +1603,9 @@ def main():
         s=load(a.job)
         result=diagnostic(s) if a.command=='show' else brief(s) if a.command=='brief' else runtime_module('metrics').summarize(CoreContext(),s,a.transcript)
         print(json.dumps(result,indent=2,ensure_ascii=False));return 0
-    with lock('job-' + jobdir(a.job).name, blocking=False):
+    # The detached closure holds the job only while it polls GitHub.
+    patience = 60 if a.command in {'review-correction', 'accept-correction', 'approve-correction'} else 0
+    with lock('job-' + jobdir(a.job).name, blocking=False, wait=patience):
         s = load(a.job)
         if a.command == 'show': print(json.dumps(diagnostic(s), indent=2, ensure_ascii=False))
         elif a.command == 'brief': print(json.dumps(brief(s), indent=2, ensure_ascii=False))
@@ -1568,6 +1630,13 @@ def main():
         elif a.command == 'approve': approve(s, a.version)
         elif a.command == 'finish': finish(s)
         elif a.command == 'finalize': finalization_module().start(CoreContext(),s)
+        elif a.command == 'review-correction':
+            with job_environment(s): print(json.dumps(runtime_module('correction').review(CoreContext(), s, a.session_id), ensure_ascii=False))
+        elif a.command in {'accept-correction', 'approve-correction'}:
+            module = runtime_module('correction')
+            with job_environment(s): (module.accept if a.command == 'accept-correction' else module.approve)(CoreContext(), s)
+            if s['publication'].get('handoff'): finalization_module().start(CoreContext(), s)
+            print(json.dumps({'job': s['id'], 'stage': s['stage'], 'publication': pull_requests(s)}, ensure_ascii=False))
         elif a.command == 'feedback': feedback(s, a.message)
         elif a.command == 'decision': decision(s, a.text)
         elif a.command == 'reset-db': reset_db(s)

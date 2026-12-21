@@ -53,6 +53,30 @@ def request(h, s, sid=None):
             'scope': 'Documentación, PR, espera de CI y de tu merge, y limpieza posterior del trabajo; no fusiona los PR.'}
 
 
+def own_job(h, sid, field, token):
+    """The job of this conversation; a phrase typed in another one says where it belongs."""
+    s = existing(h, sid)
+    if s is not None: return s
+    candidates = [json.loads(p.read_text()) for p in (h.STORE/'runs').glob('*/state.json')]
+    matches = [v for v in candidates if v.get(field, {}).get('token') == token]
+    raise h.Blocked(mismatch(matches[0]) if len(matches) == 1 else
+                    'Esta conversación no tiene un trabajo del harness. Reanuda la sesión original o usa /harness recover <job-id>.')
+
+
+def correction_consent(h, event, text):
+    """Record the phrase for a correction of an open PR; accept-correction recomputes its content.
+
+    The closure polls GitHub holding the job lock for longer than this hook may wait, so the
+    consent is left beside the state instead of inside it.
+    """
+    sid = session_id(h, event.get('session_id')); token = text.split()[1]
+    s = own_job(h, sid, 'correctionRequest', token); request = s.get('correctionRequest', {})
+    h.require(request.get('token') == token, 'Confirmación vencida o de otra corrección. Pide la revisión vigente.')
+    h.atomic(h.jobdir(s['id'])/'correction-consent.json', {'token': token, 'digest': request['digest'], 'sessionId': sid,
+                                                           'source': 'UserPromptSubmit', 'at': time.time()})
+    return 'El usuario confirmó la corrección del PR de ' + s['id'] + '. Ejecuta accept-correction; todavía no se ha subido nada.'
+
+
 def prompt(h, event):
     if event.get('hook_event_name') != 'UserPromptSubmit': return
     text = event.get('prompt', '').strip()
@@ -66,14 +90,11 @@ def prompt(h, event):
         return
     if re.fullmatch(r'RECUPERAR [a-z0-9-]+ [a-f0-9]{8}', text):
         return recovery_consent(h, event, text)
+    if re.fullmatch(r'CORREGIR [a-f0-9]{8}', text):
+        return correction_consent(h, event, text)
     if not re.fullmatch(r'APROBAR [a-f0-9]{8}', text): return
     sid = session_id(h, event.get('session_id'))
-    s = existing(h, sid)
-    if s is None:
-        candidates = [json.loads(p.read_text()) for p in (h.STORE/'runs').glob('*/state.json')]
-        matches = [v for v in candidates if v.get('reviewRequest', {}).get('token') == text.split()[1]]
-        raise h.Blocked(mismatch(matches[0]) if len(matches) == 1 else
-                        'Esta conversación no tiene un trabajo del harness. Reanuda la sesión original o usa /harness recover <job-id>.')
+    s = own_job(h, sid, 'reviewRequest', text.split()[1])
     with h.lock('job-' + s['id']):
         s = h.load(s['id'])
         h.require(s.get('conversation', {}).get('sessionId') == sid, mismatch(s))
@@ -96,7 +117,7 @@ def accept(h, s):
 
 
 
-RECOVERABLE = {'implementing', 'ready_for_qa', 'qa', 'awaiting_human_approval', 'blocked', 'paused'}
+RECOVERABLE = {'implementing', 'ready_for_qa', 'qa', 'awaiting_human_approval', 'awaiting_ci', 'awaiting_merge', 'blocked', 'paused'}
 
 
 def mismatch(s):
@@ -155,7 +176,7 @@ def recover_request(h, s, sid):
         h.save(s, 'conversation_recovery_requested')
     return {'job':s['id'], 'from':old, 'to':sid,
             'reply':f"RECUPERAR {s['id']} {req['token']}",
-            'scope':'Transferir esta conversación; anula la frase APROBAR anterior, sin aprobar ni repetir QA.'}
+            'scope':'Transferir esta conversación; anula las frases APROBAR o CORREGIR anteriores, sin aprobar ni repetir QA.'}
 
 
 def recovery_consent(h, event, text):
@@ -188,7 +209,7 @@ def accept_recovery(h, s, sid):
     s.setdefault('conversationHistory', []).append({'from':req['from'], 'to':sid, 'at':time.time(),
                                                     'source':consent['source']})
     s['conversation']['sessionId'] = sid; s['sessionId'] = sid
-    for field in ('reviewRequest', 'userConsent', 'recoveryRequest', 'recoveryConsent'):
+    for field in ('reviewRequest', 'userConsent', 'correctionRequest', 'recoveryRequest', 'recoveryConsent'):
         s.pop(field, None)
     h.save(s, 'conversation_recovered')
     # Version/preview are revalidated by review, never fabricated during transfer.
