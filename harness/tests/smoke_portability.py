@@ -40,7 +40,7 @@ def main():
                 (root/'server.cjs').write_text('require("http").createServer((req,res)=>res.end("synthetic fixture")).listen(Number(process.argv[2]),"127.0.0.1");\n')
                 command=['node','server.cjs','${PORT_WEB}']
             (root/'checks.py').write_text('''from pathlib import Path
-assert 'AC-1: localhost responds' in Path('specs/feature.md').read_text()
+assert 'AC-1: localhost responds' in Path('specs/Ready/feature.md').read_text()
 Path('.harness/reports').mkdir(parents=True,exist_ok=True)
 c=Path('.harness/reports/count');c.write_text(str(int(c.read_text())+1 if c.exists() else 1))
 Path('.harness/reports/junit.xml').write_text('<testsuite tests="1" failures="0" errors="0" skipped="0"/>')
