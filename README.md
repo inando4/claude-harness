@@ -60,12 +60,12 @@ Usa una conversación por spec. El límite predeterminado es dos trabajos simult
 Para un ajuste pequeño no hace falta escribir una spec. En una sesión nueva:
 
 ```text
-/harness rapido En la lista de clientes, el botón Guardar no se ve en el celular
+/harness fast En la lista de clientes, el botón Guardar no se ve en el celular
 ```
 
-Ese mensaje es la autorización. El controlador, no Claude, decide con el cambio real si basta el **carril rápido**: solo toca la interfaz, hasta 150 líneas de producto, sin migraciones ni zonas sensibles como sesión, pagos, mensajes automáticos o dependencias. En ese carril el QA se limita a las pantallas cambiadas, en escritorio y teléfono, y se abre un solo PR. Si algo no cumple, el trabajo sigue por el carril completo, sin empezar de nuevo. Tu revisión, el CI y tu merge no cambian. Tus palabras quedan en tu equipo: al PR solo llega un título corto.
+Ese mensaje es la autorización. El controlador, no Claude, decide con el cambio real si basta el **carril rápido**: solo toca la interfaz, hasta 150 líneas de producto, sin migraciones ni zonas sensibles como sesión, pagos, mensajes automáticos o dependencias. En ese carril el QA se limita a las pantallas cambiadas, en escritorio y teléfono, y se abre un solo PR. Si algo no cumple, el trabajo sigue por el carril completo, sin empezar de nuevo. Tu revisión, el CI y tu merge no cambian. Si un documento existente describe lo que cambió, también se actualiza antes del PR. Tus palabras quedan en tu equipo: al PR solo llega un título corto.
 
-`/harness completo specs/Ready/mi-feature.md` pide el carril completo desde el inicio.
+`/harness full specs/Ready/mi-feature.md` pide el carril completo desde el inicio.
 
 ## Actualizar una instalación
 

@@ -117,7 +117,7 @@ class BoundedReportTests(ReviewFixture):
             with patch('builtins.print') as out:h.qa_template(self.s)
             return Path(out.call_args.args[0])
         short=template();value=json.loads(short.read_text())
-        self.assertEqual((short.name,value['version'],[v['id'] for v in value['criteria']],value['captures']),('qa-report-v1-rapido.json','v1',['AC-1','AC-2'],{'desktop':[],'phone':[]}))
+        self.assertEqual((short.name,value['version'],[v['id'] for v in value['criteria']],value['captures']),('qa-report-v1-fast.json','v1',['AC-1','AC-2'],{'desktop':[],'phone':[]}))
         self.assertNotIn('repeatableE2E',value);self.assertTrue(h.report_errors(dict(value,status='pass'),self.s))
         self.assertEqual(h.brief(self.s)['qaReportTemplate'],'harness/qa-report-fast.example.json')
         lane.escalate(self.ctx,self.s,'full','Hay más pantallas afectadas');full=template()
@@ -136,7 +136,7 @@ class EscalationTests(ReviewFixture):
         def cli(*args):
             with patch.object(sys,'argv',['harness.py','lane',self.s['id'],*args]),patch('builtins.print') as out:h.main()
             return json.loads(out.call_args.args[0])
-        for args in (('fast','quiero rápido'),('rapido','quiero rápido'),('full',' ')):
+        for args in (('fast','quiero rápido'),('pending','quiero rápido'),('full',' ')):
             with self.subTest(args=args),self.assertRaises(h.Blocked):cli(*args)
         self.assertEqual(h.load(self.s['id'])['lane']['name'],'fast')
         value=cli('full','También cambia\n  el menú.')

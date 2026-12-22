@@ -1,6 +1,6 @@
 """Start a small change from the user's own words, without writing a spec.
 
-The prompt hook keeps exactly what the user typed after /harness rapido: that message is the
+The prompt hook keeps exactly what the user typed after /harness fast: that message is the
 authorization. The internal spec is always rebuilt from it; a model may only add a short title and
 clarifications marked as its own. None of it reaches a product repository or a PR, which can be
 public. Like chat approval, this trusts the local user/Claude host. Agents must never write here.
@@ -32,26 +32,26 @@ def read(h,sid):
 def receive(h,sid,text):
     """Only for the prompt hook. setup keeps an order that is still waiting; any other one replaces it."""
     found=ORDER.fullmatch(text.strip());word=plain(found[1] or '')
-    if word in {'rapido','completo'}:
+    if word in {'fast','full'}:
         body=(found[2] or '').strip()
         h.atomic(path(h,sid),{'id':secrets.token_hex(8),'sessionId':sid,'at':time.time(),'source':'UserPromptSubmit',
-                              'order':'fast' if word=='rapido' else 'full','text':body,'sha256':hashlib.sha256(body.encode()).hexdigest()})
+                              'order':word,'text':body,'sha256':hashlib.sha256(body.encode()).hexdigest()})
     elif word not in {'','setup'}:path(h,sid).unlink(missing_ok=True)
 
 
 def full(h,sid):
-    """The user asked for the full lane with /harness completo, whatever the coordinator passes."""
+    """The user asked for the full lane with /harness full, whatever the coordinator passes."""
     value=read(h,sid)
     return value.get('order')=='full' and value.get('sessionId')==sid
 
 
 def stored(h,sid):
     value=read(h,sid);text=value.get('text')
-    h.require(value.get('order')=='fast','No hay un pedido guardado en esta conversación. El usuario debe escribir en el chat: /harness rapido <qué quiere cambiar>.')
+    h.require(value.get('order')=='fast','No hay un pedido guardado en esta conversación. El usuario debe escribir en el chat: /harness fast <qué quiere cambiar>.')
     h.require(value.get('sessionId')==sid and value.get('source')=='UserPromptSubmit' and isinstance(text,str) and
               value.get('sha256')==hashlib.sha256(text.encode()).hexdigest(),
-              'El pedido guardado no es el que el usuario escribió en esta conversación. Debe repetirlo con /harness rapido <qué quiere cambiar>.')
-    h.require(text,'El pedido está vacío. El usuario debe escribir qué quiere cambiar después de /harness rapido.')
+              'El pedido guardado no es el que el usuario escribió en esta conversación. Debe repetirlo con /harness fast <qué quiere cambiar>.')
+    h.require(text,'El pedido está vacío. El usuario debe escribir qué quiere cambiar después de /harness fast.')
     h.require(len(text)<=LIMIT,f'El pedido supera {LIMIT} caracteres. Para un cambio tan detallado escribe una spec con /harness ready.')
     h.require(not re.fullmatch(r'\S+\.md',text),'Eso es la ruta de una spec: iníciala con /harness <ruta-spec>. El carril lo decide el controlador en ambos casos.')
     return value

@@ -1152,7 +1152,7 @@ def validate_report(report, s):
 def qa_template(s):
     require(s['stage'] == 'qa' and s.get('qaVersion'), 'Ejecuta qa-start antes de preparar el reporte.')
     # Another name per lane: escalating during a review must not keep the short form.
-    path = jobdir(s['id']) / 'artifacts' / ('qa-report-' + s['qaVersion'] + ('-rapido' if runtime_module('lane').fast(s) else '') + '.json')
+    path = jobdir(s['id']) / 'artifacts' / ('qa-report-' + s['qaVersion'] + ('-fast' if runtime_module('lane').fast(s) else '') + '.json')
     if not path.exists():
         report = json.loads((ROOT / report_example(s)).read_text())
         report['version'] = s['qaVersion']
@@ -1583,7 +1583,7 @@ def main():
     p.add_argument('--apply', action='store_true', help='Aplicar el plan con respaldo, sin trabajos activos.')
     p = sub.add_parser('start', help='Preparar una spec autorizada usando setup local, con ID y rama automáticos.')
     p.add_argument('spec', nargs='*')
-    p.add_argument('--request', action='store_true', help='Empezar con el pedido que el usuario escribió en el chat con /harness rapido, sin spec.')
+    p.add_argument('--request', action='store_true', help='Empezar con el pedido que el usuario escribió en el chat con /harness fast, sin spec.')
     p.add_argument('--title', help='Con --request: resumen breve para la rama y el PR, sin copiar el pedido.')
     p.add_argument('--clarification', action='append', help='Con --request: respuesta del usuario a una duda; se marca como escrita por Claude.')
     p.add_argument('--full', action='store_true', help='El usuario pidió el carril completo desde el inicio.')

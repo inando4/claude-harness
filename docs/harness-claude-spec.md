@@ -39,14 +39,14 @@ Cada instalación tiene un controlador en un repositorio principal (normalmente 
 | [Adaptador SistemaJuridico](../harness/adapters/sistema_juridico.py) | Adaptador específico de referencia para Spring Boot, Maven y Flyway |
 | [skill /harness](../.claude/skills/harness/SKILL.md) | Entrada única: setup, inicio de specs y coordinación de roles |
 | [Conversación y consentimiento](../harness/conversation.py) | Vincular sesión, solicitar revisión y registrar la respuesta explícita del usuario |
-| [Pedido del chat](../harness/request.py) | Guardar las palabras exactas de `/harness rapido` y crear con ellas la spec interna |
+| [Pedido del chat](../harness/request.py) | Guardar las palabras exactas de `/harness fast` y crear con ellas la spec interna |
 | [Carril](../harness/lane.py) | Decidir con el cambio real si basta el carril rápido, subir al completo y validar el QA acotado |
 | [Autorización de specs](../harness/spec_readiness.py) | Borrador por defecto, permiso por versión y comprobación antes de preparar recursos |
 | [Carpetas de specs](../harness/spec_layout.py) | Movimientos de archivos/carpetas, enlaces, colisiones y respaldo privado |
 | [Corrección del PR](../harness/correction.py) | Corregir un PR ya publicado: contenido exacto, confirmación, barreras y reanudación |
 | [Chrome de QA](../harness/browser_mcp.py) | Lanzar MCP aislado y fijado a la versión del proyecto solo para QA |
 | [Setup asistido](../.claude/skills/harness/setup.md) | Instrucciones de descubrimiento y configuración para Claude |
-| [Carril rápido](../.claude/skills/harness/rapido.md) | Qué cambia para el coordinador en ese carril |
+| [Carril rápido](../.claude/skills/harness/fast.md) | Qué cambia para el coordinador en ese carril |
 | [Soporte de setup](../harness/setup_project.py) | Inspección, validación, snapshot autorizado e inicio simplificado |
 | [Implementador](../.claude/agents/harness-implementer.md) | Implementación y correcciones |
 | [QA](../.claude/agents/harness-qa.md) | Revisión independiente, tests y navegador visible |
@@ -204,10 +204,10 @@ python3 harness/harness.py launch mejora
 Para un ajuste pequeño no hace falta escribir una spec. En una sesión nueva:
 
 ```text
-/harness rapido En la lista de clientes, el botón Guardar no se ve en el celular
+/harness fast En la lista de clientes, el botón Guardar no se ve en el celular
 ```
 
-También vale `rápido`. Ese mensaje es la autorización: el hook guarda tus palabras exactas para esa conversación y `start --request` crea con ellas una spec interna con dos criterios: que se cumpla el pedido y que lo demás de las pantallas tocadas siga funcionando. Claude solo aporta un título corto, que se publica en la rama y el PR, y aclaraciones con lo que respondas a sus preguntas, marcadas como escritas por él; si contradicen tu pedido, prevalece tu pedido. La spec interna queda en `.harness/runs/<id>/request.md` con el resto del trabajo: no llega a tus repositorios ni al PR. Un cambio que solo toca la interfaz abre así un único PR.
+Ese mensaje es la autorización: el hook guarda tus palabras exactas para esa conversación y `start --request` crea con ellas una spec interna con dos criterios: que se cumpla el pedido y que lo demás de las pantallas tocadas siga funcionando. Claude solo aporta un título corto, que se publica en la rama y el PR, y aclaraciones con lo que respondas a sus preguntas, marcadas como escritas por él; si contradicen tu pedido, prevalece tu pedido. La spec interna queda en `.harness/runs/<id>/request.md` con el resto del trabajo: no llega a tus repositorios ni al PR. Un cambio que solo toca la interfaz abre así un único PR, salvo que haya que actualizar un documento de otro repositorio.
 
 **El carril lo decide el controlador, no Claude.** En cada `verify` compara el cambio real de cada repositorio con su base. Es rápido solo si se cumple todo; si no, o ante cualquier duda, es el completo y lista todos los motivos:
 
@@ -218,7 +218,7 @@ También vale `rápido`. Ese mensaje es la autorización: el hook guarda tus pal
 | Sin migraciones | Tampoco otros archivos SQL |
 | Sin zonas sensibles | Palabras de la ruta, en español o inglés, sobre sesión, permisos y seguridad, pagos o mensajes automáticos; el código que guarda o envía la sesión y las líneas que comprueban roles o permisos, aunque la ruta no lo diga; dependencias; configuración, compilación y despliegue; código que no corre en el navegador, como una API o archivos Python, PHP o Java; app móvil nativa |
 | Todo se puede medir | Una imagen o fuente sí; otro binario, un enlace o código minificado, no |
-| Nadie pidió el completo | Tú, con `/harness completo specs/Ready/mi-feature.md`, o quien coordina o revisa |
+| Nadie pidió el completo | Tú, con `/harness full specs/Ready/mi-feature.md`, o quien coordina o revisa |
 
 Una spec normal también puede ir por el rápido si su cambio cumple; la spec viaja, como siempre, en el PR de su repositorio. Esto es lo que cambia:
 

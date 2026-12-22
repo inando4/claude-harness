@@ -195,7 +195,7 @@ class FastLaneRunTests(unittest.TestCase):
         backend=self.git(self.root/'remotes/owner/backend.git','for-each-ref')
 
         # From the chat to the approval: one repository, one check and a bounded review.
-        value=self.start(FIRST,'rapido En el celular de Rosa no se ve el botón Guardar','Botón visible en pantallas pequeñas');job=value['id']
+        value=self.start(FIRST,'fast En el celular de Rosa no se ve el botón Guardar','Botón visible en pantallas pequeñas');job=value['id']
         self.assertIn('> En el celular de Rosa no se ve el botón Guardar\n',Path(value['specs'][0]).read_text())
         Path(value['worktrees']['frontend'],'src/list.css').write_text('button { max-width: 100% }\n')
         self.cli('verify',job);value=self.brief(job)
@@ -216,7 +216,7 @@ class FastLaneRunTests(unittest.TestCase):
         self.assertTrue((self.back/'.harness/runs'/job/'request.md').is_file())
 
         # The second one starts from that merge, and the power goes off during its first check.
-        value=self.start(SECOND,'rápido Avisa a Rosa cuando la lista está vacía','Aviso de lista vacía','--clarification','Solo en la lista de clientes');job=value['id'];web,api=(Path(value['worktrees'][v]) for v in ('frontend','backend'))
+        value=self.start(SECOND,'fast Avisa a Rosa cuando la lista está vacía','Aviso de lista vacía','--clarification','Solo en la lista de clientes');job=value['id'];web,api=(Path(value['worktrees'][v]) for v in ('frontend','backend'))
         self.assertEqual((web/'src/list.css').read_text(),'button { max-width: 100% }\n')
         with (web/'src/index.html').open('a') as f:f.write('<p>No clients yet</p>\n')
         (self.root/'runs/cut').touch();running=subprocess.Popen([sys.executable,'-B','harness/harness.py','verify',job],cwd=self.back,env=self.env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
