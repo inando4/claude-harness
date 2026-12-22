@@ -89,7 +89,7 @@ def prompt(h, event):
     if re.match(r'^/harness(?:\s|$)', text):
         sid = session_id(h, event.get('session_id'))
         h.atomic(h.STORE/'conversations'/sid/'hook.json', {'sessionId': sid, 'at': time.time(), **owner(h)})
-        return
+        return h.runtime_module('request').receive(h, sid, text)
     if re.fullmatch(r'RECUPERAR [a-z0-9-]+ [a-f0-9]{8}', text):
         return recovery_consent(h, event, text)
     if re.fullmatch(r'CORREGIR [a-f0-9]{8}', text):

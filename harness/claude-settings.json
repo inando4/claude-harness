@@ -20,6 +20,9 @@
       "Write(**/state.json)",
       "Edit(**/correction-consent.json)",
       "Write(**/correction-consent.json)",
+      "Bash(*.harness/conversations*)",
+      "Edit(**/.harness/conversations/**)",
+      "Write(**/.harness/conversations/**)",
       "Bash(*harness.py repair-flyway-network*)"
     ]
   }

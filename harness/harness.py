@@ -236,6 +236,7 @@ def step_event(s, identifier, status, reason, duration):
 
 
 def spec_paths(s):
+    if s.get('request'): return [str(runtime_module('request').document(CoreContext(), s))]
     # Approved inputs may already be in specs/Done inside the worktree.
     return [s.get('specStatusInputs',{}).get(p,{}).get('stagedPath',p) for p in s.get('specs',[])]
 
@@ -684,7 +685,9 @@ def prepare(a):
         p = runtime_module('spec_layout').resolve(CoreContext(), value)
         require(p.is_relative_to(ROOT) and p.is_file(), 'Spec fuera del proyecto o inexistente.')
         specs.append(str(p.relative_to(ROOT)))
-    runtime_module('spec_readiness').require_all(CoreContext(), specs)
+    # The user's own message authorizes a request; only start can bring one.
+    request = getattr(a, 'request', None)
+    if not request: runtime_module('spec_readiness').require_all(CoreContext(), specs)
     run(['git', 'check-ref-format', '--branch', a.branch])
     if config().get('publication',{}).get('enabled'):github_module().setup(CoreContext())
     if has_database():
@@ -692,7 +695,7 @@ def prepare(a):
     require(shutil.which('graphify'), 'Graphify no está instalado.')
     key = uuid.uuid4().hex[:12]
     with lock():
-        spec_readiness = runtime_module('spec_readiness').require_all(CoreContext(), specs)
+        spec_readiness = {} if request else runtime_module('spec_readiness').require_all(CoreContext(), specs)
         require(not jobdir(a.job).exists(), 'El ID ya existe. Conserva el trabajo o elige otro ID.')
         active = [json.loads(p.read_text()) for p in (STORE / 'runs').glob('*/state.json')]
         if getattr(a, 'session_id', None):
@@ -726,11 +729,13 @@ def prepare(a):
              'snapshotSha256': sha(snapshot) if snapshot else None,
              'ports': ports, 'httpPort': ports[config().get('previewService', next(iter(ports)))], 'cycles': 0,
              'configVersion': hashlib.sha256(json.dumps(config(), sort_keys=True).encode()).hexdigest(),
-             'stateVersion': 2, 'specReadiness': spec_readiness, 'lane': runtime_module('lane').initial(getattr(a, 'full', False)),
+             'stateVersion': 2, 'specReadiness': spec_readiness,
+             'lane': runtime_module('lane').initial(getattr(a, 'full', False), runtime_module('lane').rules(CoreContext())['blocked']),
              'testAccount': a.test_account, 'sessionId': str(uuid.uuid4())}
         if getattr(a, 'session_id', None):
             s['sessionId'] = a.session_id
             s['conversation'] = {'sessionId': a.session_id, 'mode': 'inline', 'owned': False}
+        if request: s['request'] = request
         started = time.time()
         if s.get('conversation'):
             hook = json.loads((STORE/'conversations'/s['sessionId']/'hook.json').read_text())
@@ -1090,7 +1095,7 @@ def release_browser(s):
 
 
 def criteria_ids(s):
-    text = '\n'.join(safe_path(repository_root(s), p).read_text() for p in spec_paths(s))
+    text = '\n'.join((Path(p) if s.get('request') else safe_path(repository_root(s), p)).read_text() for p in spec_paths(s))
     return list(dict.fromkeys(re.findall(r'^-\s+(AC-[0-9]+):', text, re.M)))
 
 
@@ -1164,6 +1169,7 @@ def brief(s):
     cfg=config()
     value={k:s.get(k) for k in ('id','stage','worktrees','worktree','specs','qaVersion','approvedCandidate','testAccount','ports','url','cycles')}
     value['specs']=spec_paths(s)
+    value['internalSpec']=bool(s.get('request'))
     value['lane']=runtime_module('lane').brief(s,files=True)
     value['execution']=runtime_module('execution').observed(s)
     value['synchronization']=runtime_module('synchronization').brief(s)
@@ -1576,7 +1582,11 @@ def main():
     p = sub.add_parser('spec-organize', help='Planificar la organización Draft/Ready/Done de specs existentes.')
     p.add_argument('--apply', action='store_true', help='Aplicar el plan con respaldo, sin trabajos activos.')
     p = sub.add_parser('start', help='Preparar una spec autorizada usando setup local, con ID y rama automáticos.')
-    p.add_argument('spec', nargs='+')
+    p.add_argument('spec', nargs='*')
+    p.add_argument('--request', action='store_true', help='Empezar con el pedido que el usuario escribió en el chat con /harness rapido, sin spec.')
+    p.add_argument('--title', help='Con --request: resumen breve para la rama y el PR, sin copiar el pedido.')
+    p.add_argument('--clarification', action='append', help='Con --request: respuesta del usuario a una duda; se marca como escrita por Claude.')
+    p.add_argument('--full', action='store_true', help='El usuario pidió el carril completo desde el inicio.')
     p.add_argument('--job')
     p.add_argument('--branch')
     p.add_argument('--base', default='HEAD')

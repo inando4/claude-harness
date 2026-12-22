@@ -239,10 +239,11 @@ def collect(h,s):
     return rows
 
 
-def initial(full=False):
+def initial(full=False,blocked=None):
     """Before the first verify nobody knows what will change; the user can only settle it upwards."""
     lane={'name':'pending','reasons':[],'failedRounds':0}
     if full:raised(lane,[reason('user','Lo pidió el usuario')])
+    if blocked:raised(lane,[reason('settings',blocked)])
     return lane
 
 

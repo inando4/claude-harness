@@ -37,8 +37,11 @@ def conversation_settings(target):
                  'Edit(**/harness/conversation.py)', 'Write(**/harness/conversation.py)',
                  'Edit(**/harness/spec_readiness.py)', 'Write(**/harness/spec_readiness.py)',
                  'Edit(**/harness/correction.py)', 'Write(**/harness/correction.py)',
+                 'Edit(**/harness/request.py)', 'Write(**/harness/request.py)',
+                 'Edit(**/harness/lane.py)', 'Write(**/harness/lane.py)',
                  'Edit(**/state.json)', 'Write(**/state.json)',
                  'Edit(**/correction-consent.json)', 'Write(**/correction-consent.json)',
+                 'Bash(*.harness/conversations*)', 'Edit(**/.harness/conversations/**)', 'Write(**/.harness/conversations/**)',
                  'Read(**/secrets.json)', 'Read(**/.env*)'):
         if rule not in deny: deny.append(rule)
     return (json.dumps(value, indent=2, ensure_ascii=False) + '\n').encode()
