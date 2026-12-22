@@ -36,6 +36,23 @@ Declara `disposablePaths` estrechos por repo únicamente para salidas generadas 
 
 La aprobación humana autoriza documentación, PR y limpieza tras CI. El controlador explica esto en `approve`; no hay otra aprobación repetida. Solo los trabajos preparados con esta configuración capturan la política de cierre. Una actualización no publica ni elimina retrospectivamente trabajos anteriores.
 
+## Carril rápido
+
+Funciona sin configurar nada: la interfaz es la carpeta (`repo` y `cwd`) del servicio de `previewService`. Añade `fastLane` a `harness/config.json` solo si el usuario quiere cambiarlo, o si el proyecto no separa la interfaz en un repositorio o carpeta propios. En ese caso `setup` termina igual y los trabajos usan el carril completo: dilo y ofrece declarar `paths`.
+
+```json
+"fastLane": {
+  "enabled": true,
+  "maxLines": 150,
+  "paths": ["src/main/resources/templates", "src/main/resources/static"],
+  "sensitivePaths": ["src/main/resources/templates/reportes/**"]
+}
+```
+
+Todos los campos son opcionales. `enabled: false` envía todo al carril completo. `maxLines` admite de 1 a 1000 líneas de producto. `paths` sustituye a la carpeta por defecto: declara solo vistas, estilos y componentes que corren en el navegador, nunca controladores, API ni datos. `sensitivePaths` se suma a las zonas sensibles incluidas, que no se pueden quitar. Una ruta sin `repo` es del repositorio de la interfaz; para otro usa `{"repo": "nombre", "glob": "ruta"}`. Cambiar la configuración obliga a repetir `setup --validate` sin trabajos abiertos: no lo hagas por iniciativa propia.
+
+En ambos carriles, una suite no se repite si sus archivos son iguales a los de la base. Para eso su paso de `checks` necesita `cache: true`, `usesDatabase: false` e `inputs` explícitos, sin `outputs` y sin que otro paso dependa de él. `verify --force` la ejecuta de todos modos.
+
 ## Suites E2E opcionales
 
 `e2e` y `apiE2E` admiten `enabled: false`; si existe una sección sin ese campo se considera habilitada por compatibilidad. El preflight valida únicamente las suites habilitadas, incluidos runner, directorio, archivos de pruebas y destinos de conexión. Una suite Playwright habilitada sin archivos no vacíos `*.spec.*` o `*.test.*` bloquea setup antes de migraciones; la ejecución posterior debe comprobar el número real de tests. `apiE2E` no es obligatoria: si el backend ya tiene unitarios/integración y no necesita otra suite, deshabilítala explícitamente y conserva su carpeta. No crear tests de relleno ni activar suites por la mera existencia de un directorio. En la configuración actual, `apiE2E.testDir` y `report` son relativos a la raíz de su repo; en `e2e` son relativos a `cwd`. La configuración del runner reside en `cwd` en ambos casos.

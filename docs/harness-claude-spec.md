@@ -1,8 +1,8 @@
 # Harness de Claude — guía y agentes
 
-**Distribución pública · 2026-12-21.** Claude Code nativo, una spec por conversación, subagentes por etapa y controlador Python. El modo predeterminado conserva la conversación donde escribes `/harness specs/Ready/mi-feature.md`, incluida la aprobación humana. El modo anterior de sesión gestionada queda como opción técnica.
+**Distribución pública · 2026-12-22.** Claude Code nativo, una spec por conversación, subagentes por etapa y controlador Python. El modo predeterminado conserva la conversación donde escribes `/harness specs/Ready/mi-feature.md`, incluida la aprobación humana. El modo anterior de sesión gestionada queda como opción técnica.
 
-Modelo y esfuerzo: `/harness` y los agentes de implementación, QA y documentación declaran `model: inherit`: usan el modelo activo de la sesión principal. Al invocar o reanudar agentes no se pasa un modelo explícito. Los archivos declaran `effort: xhigh`; cambiar el modelo no cambia esta preferencia y los niveles disponibles dependen del modelo.
+Modelo y esfuerzo: `/harness` y los agentes de implementación, QA y documentación declaran `model: inherit`: usan el modelo activo de la sesión principal. Al invocar o reanudar agentes no se pasa un modelo explícito. Los archivos declaran `effort: xhigh`; cambiar el modelo no cambia esta preferencia y los niveles disponibles dependen del modelo. En el [carril rápido](#cambios-pequeños-de-interfaz-el-carril-rápido), el coordinador pide `high` para implementador y QA si la herramienta de agentes lo permite.
 
 Elige el modelo en tu sesión antes de ejecutar `/harness specs/mi-feature.md`. No hace falta repetir setup. Abre una sesión nueva para cargar las definiciones actualizadas; los trabajos y agentes ya iniciados conservan su configuración. Herencia documentada por Claude Code para [skills](https://code.claude.com/docs/en/skills#frontmatter-reference) y [subagentes](https://code.claude.com/docs/en/sub-agents#choose-a-model). No se lanzó una llamada al modelo para validar este cambio.
 
@@ -39,11 +39,14 @@ Cada instalación tiene un controlador en un repositorio principal (normalmente 
 | [Adaptador SistemaJuridico](../harness/adapters/sistema_juridico.py) | Adaptador específico de referencia para Spring Boot, Maven y Flyway |
 | [skill /harness](../.claude/skills/harness/SKILL.md) | Entrada única: setup, inicio de specs y coordinación de roles |
 | [Conversación y consentimiento](../harness/conversation.py) | Vincular sesión, solicitar revisión y registrar la respuesta explícita del usuario |
+| [Pedido del chat](../harness/request.py) | Guardar las palabras exactas de `/harness rapido` y crear con ellas la spec interna |
+| [Carril](../harness/lane.py) | Decidir con el cambio real si basta el carril rápido, subir al completo y validar el QA acotado |
 | [Autorización de specs](../harness/spec_readiness.py) | Borrador por defecto, permiso por versión y comprobación antes de preparar recursos |
 | [Carpetas de specs](../harness/spec_layout.py) | Movimientos de archivos/carpetas, enlaces, colisiones y respaldo privado |
 | [Corrección del PR](../harness/correction.py) | Corregir un PR ya publicado: contenido exacto, confirmación, barreras y reanudación |
 | [Chrome de QA](../harness/browser_mcp.py) | Lanzar MCP aislado y fijado a la versión del proyecto solo para QA |
 | [Setup asistido](../.claude/skills/harness/setup.md) | Instrucciones de descubrimiento y configuración para Claude |
+| [Carril rápido](../.claude/skills/harness/rapido.md) | Qué cambia para el coordinador en ese carril |
 | [Soporte de setup](../harness/setup_project.py) | Inspección, validación, snapshot autorizado e inicio simplificado |
 | [Implementador](../.claude/agents/harness-implementer.md) | Implementación y correcciones |
 | [QA](../.claude/agents/harness-qa.md) | Revisión independiente, tests y navegador visible |
@@ -107,6 +110,7 @@ Referencia técnica para ajustes avanzados: las plantillas genéricas empiezan c
 | `services` | Lista en orden de arranque: name, repo opcional, command, cwd, env, healthPath y artifacts (archivos/carpetas construidos) |
 | `previewService` | Servicio cuya URL recibes para revisión; por defecto el primero |
 | `env` | Variables comunes explícitas; nunca credenciales del origen |
+| `fastLane` | Opcional: ajusta o desactiva el [carril rápido](#cambios-pequeños-de-interfaz-el-carril-rápido), que funciona sin esta sección |
 
 Ejemplo mínimo para dos repositorios hermanos, configurado por `/harness setup` desde el backend:
 
@@ -195,6 +199,55 @@ python3 harness/harness.py prepare mejora --spec specs/mejora.md --branch feat/m
 python3 harness/harness.py launch mejora
 ```
 
+### Cambios pequeños de interfaz: el carril rápido
+
+Para un ajuste pequeño no hace falta escribir una spec. En una sesión nueva:
+
+```text
+/harness rapido En la lista de clientes, el botón Guardar no se ve en el celular
+```
+
+También vale `rápido`. Ese mensaje es la autorización: el hook guarda tus palabras exactas para esa conversación y `start --request` crea con ellas una spec interna con dos criterios: que se cumpla el pedido y que lo demás de las pantallas tocadas siga funcionando. Claude solo aporta un título corto, que se publica en la rama y el PR, y aclaraciones con lo que respondas a sus preguntas, marcadas como escritas por él; si contradicen tu pedido, prevalece tu pedido. La spec interna queda en `.harness/runs/<id>/request.md` con el resto del trabajo: no llega a tus repositorios ni al PR. Un cambio que solo toca la interfaz abre así un único PR.
+
+**El carril lo decide el controlador, no Claude.** En cada `verify` compara el cambio real de cada repositorio con su base. Es rápido solo si se cumple todo; si no, o ante cualquier duda, es el completo y lista todos los motivos:
+
+| Condición | Cómo se mide |
+|---|---|
+| Solo cambia la interfaz | Archivos dentro de la carpeta (`repo` y `cwd`) del servicio de `previewService`, o de su suite E2E |
+| Hasta 150 líneas de producto | Añadidas más borradas, con los archivos nuevos. No cuentan tests, documentación ni specs |
+| Sin migraciones | Tampoco otros archivos SQL |
+| Sin zonas sensibles | Palabras de la ruta, en español o inglés, sobre sesión, permisos y seguridad, pagos o mensajes automáticos; dependencias; configuración, compilación y despliegue; código de servidor; app móvil nativa |
+| Todo se puede medir | Una imagen o fuente sí; otro binario, un enlace o código minificado, no |
+| Nadie pidió el completo | Tú, con `/harness completo specs/Ready/mi-feature.md`, o quien coordina o revisa |
+
+Una spec normal también puede ir por el rápido si su cambio cumple. Esto es lo que cambia:
+
+| | Rápido | Completo |
+|---|---|---|
+| QA | Otro agente, con Chrome visible, clon y previews reales, solo en las pantallas tocadas: el caso pedido, uno vacío o de error, consola y red, en escritorio y teléfono | Exploración amplia y E2E repetibles |
+| Reporte | Versión vigente, todos los criterios con evidencia, inspección visual, escenarios y capturas de escritorio y teléfono tomadas en esa revisión. E2E e integración, solo si se ejecutan | Sin cambios |
+| Documentación | Solo si un documento existente describe lo que cambió | Siempre se revisa |
+| Esfuerzo de implementador y QA | `high` | `xhigh` |
+
+Worktrees, comprobaciones, tu revisión, la aprobación, el PR, el CI, tu merge, la limpieza y las correcciones son iguales en los dos.
+
+**Solo se puede subir.** `python3 harness/harness.py lane <id> full "motivo"` pasa al completo desde cualquier etapa anterior a la aprobación. El controlador sube solo si QA reporta un hallazgo grave, si rechaza el cambio por segunda vez o si el cambio deja de cumplir. El trabajo conserva worktrees, clon, recibos vigentes y spec, y sigue con el QA completo. Nada permite volver a bajar. Los trabajos creados antes de esta versión siguen el completo.
+
+El carril y sus motivos aparecen en `brief`, `show`, `status`, `metrics`, en la revisión que lees antes de aprobar y en el PR. El PR solo lleva motivos generales, sin rutas ni palabras de nadie, porque puede ser público.
+
+No necesita configuración. Si el proyecto sirve la interfaz desde la raíz de un único repositorio, el controlador no puede separarla y usa el completo hasta que declares `paths`:
+
+```json
+"fastLane": {
+  "enabled": true,
+  "maxLines": 150,
+  "paths": ["src/main/resources/templates", "src/main/resources/static"],
+  "sensitivePaths": ["src/main/resources/templates/reportes/**"]
+}
+```
+
+`maxLines` admite de 1 a 1000. `paths` sustituye a la carpeta por defecto y `sensitivePaths` se suma a las zonas incluidas; en ambos, `{"repo": "nombre", "glob": "ruta"}` señala otro repositorio. Cambiar la configuración exige repetir setup.
+
 ### Preguntas y continuación
 
 La sesión principal usa `AskUserQuestion` para mostrar opciones o recibir texto libre. Si la duda nace en un subagente, este devuelve `needs_input` y la principal te la transmite. Responde dentro de esa sesión; el otro trabajo puede continuar. Conversaciones y preguntas pertenecen a Claude Code, no a una segunda cola construida en Python.
@@ -203,7 +256,7 @@ Tras salir de Claude, reanuda tu conversación original con Claude Code. `launch
 
 ### Revisión final y documentación
 
-Cuando QA pasa, Claude entrega **URL localhost**, rama/worktree, versión, cuenta de prueba, identidad/puerto del clon y criterios/evidencias. La aplicación y la base siguen encendidas durante tu revisión. Su contraseña local permanece en el archivo privado `secrets.json`; no se incluye en prompts o capturas.
+Cuando QA pasa, Claude entrega **URL localhost**, rama/worktree, versión, cuenta de prueba, identidad/puerto del clon y criterios/evidencias, con un resumen del controlador: carril y motivos, archivos cambiados y comprobaciones que no se repitieron. La aplicación y la base siguen encendidas durante tu revisión. Su contraseña local permanece en el archivo privado `secrets.json`; no se incluye en prompts o capturas.
 
 Si pides cambios, la sesión registra `feedback` y vuelve al implementador. Si editas código manualmente, ejecuta `recheck` y vuelve a QA antes de aprobar:
 
@@ -239,7 +292,7 @@ Solo entonces actúa el documentalista: actualiza lo afectado en `/docs`, specs 
 - **Comprobaciones genéricas:** instalación durante preparación → checks/build ejecutados o reutilizados con evidencia vigente → migración → integrationChecks nuevos → Graphify → servicios saludables. Conserva cada preview mientras sus fuentes, artefactos, entorno e identidad sigan vigentes; reinicia solo lo invalidado. Exige tests ejecutados, sin fallos ni omisiones. Comprueba que los puertos pertenezcan a los procesos del trabajo, incluidos hijos de lanzadores como npm.
 - **Exploración de QA:** Playwright MCP controla Chrome visible para investigar caminos alternativos, errores, límites, navegación, permisos y persistencia. QA observa capturas, consola y red, y registra escenarios/hallazgos. No se limita al recorrido feliz de la spec.
 - **E2E repetibles:** archivos de tests Playwright versionables con aserciones y datos aislados, ejecutados por CLI/runner (Playwright Test en JS/TS o Playwright Java/JUnit existente). Se ejecutan en headless, sin abrir ventanas. El comando normal de Playwright Test ya usa este modo; no usar `--headed`, `--ui`, `--debug` ni variables de debug que lo cambien. Conservar el motor/canal requerido por el proyecto; solo abrir E2E con ventana para depuración solicitada explícitamente por el usuario. La exploración MCP mantiene Chrome visible. Se registra comando, tests aprobados, código de salida e informe; los bugs exploratorios reproducibles se convierten en regresiones cuando sea viable. Los tests que requieren el preview se ejecutan por QA tras su arranque. Añadir tests exige recheck y QA de la versión final.
-- **QA:** exige versión vigente, criterios con evidencia, reporte sin hallazgos pendientes, declaración de Chrome visible/inspección visual/migraciones y archivos de evidencia existentes. El reporte exige `exploration` y `repeatableE2E` separados; no acepta exploración MCP como única prueba E2E. Estos controles no demuestran por sí solos que el agente cubrió todos los criterios: revisa el reporte. Los tests que añada QA requieren repetir comprobaciones antes de su pass final.
+- **QA:** exige versión vigente, criterios con evidencia, reporte sin hallazgos pendientes, declaración de Chrome visible/inspección visual/migraciones y archivos de evidencia existentes. El reporte exige `exploration` y `repeatableE2E` separados; no acepta exploración MCP como única prueba E2E. En el carril rápido el reporte es más corto, pero exige capturas propias de escritorio y teléfono. Estos controles no demuestran por sí solos que el agente cubrió todos los criterios: revisa el reporte. Los tests que añada QA requieren repetir comprobaciones antes de su pass final.
 - **Aprobación:** huella de archivos nuevos/modificados/eliminados, configuración, snapshot, conexión e historial de migración. Cambiar el producto después de QA impide aprobar hasta revalidar. La documentación espera confirmación interactiva del usuario.
 
 Secuencia: `preparing → implementing → checking → ready_for_qa → qa → awaiting_human_approval → documenting → publishing → awaiting_ci → awaiting_merge → cleaning → completed`. Fallos producen `blocked`, correcciones vuelven a implementación y al agotar intentos se pasa a `paused`. Una corrección confirmada en un PR publicado solo vuelve a `awaiting_ci`. Son quince ciclos por defecto contando fallos de tests/producto, reportes QA `fail` y feedback. Preguntas, QA `blocked`, timeouts detectados y fallos de migración/infraestructura no consumen ciclos; requieren resolver el impedimento, sin reintentos automáticos. No se mide todavía un presupuesto acumulado de tokens por trabajo.
@@ -274,7 +327,11 @@ Cada recibo queda dentro del trabajo y combina fuentes nuevas/modificadas/elimin
 
 La instalación declara `node_modules` en outputs. Setup puede excluir cachés generadas conocidas mediante `outputExcludes`, nunca los paquetes instalados. No enlaza instalaciones entre trabajos. Si no se pueden determinar entradas seguras, invalida conservadoramente y reinstala. Los servicios admiten `inputs` con el mismo criterio para conservar el preview ante cambios exclusivos de tests.
 
-Uso diario: `verify <id>` y `recheck <id>` aplican estos controles automáticamente. Para investigar una caché dudosa: `verify <id> --force`. Las pruebas que usan el clon (`usesDatabase: true`) y `integrationChecks` siempre se ejecutan.
+**Comprobaciones que no se repiten.** En los dos carriles, un paso de `checks` no se ejecuta si todos sus archivos son iguales a los de la base del trabajo (después de `sync`, la base nueva). Solo vale para pasos con `cache: true`, `usesDatabase: false` e `inputs` explícitos, sin `outputs` y sin que otro paso dependa de ellos. Se registran como `not_repeated`, con el commit de la base, nunca como aprobados; `brief.notRepeatedChecks`, el reporte de QA, la revisión y el PR lo dicen así. En cuanto cambia una entrada, el paso se ejecuta. `setup` y `build` se ejecutan siempre, porque el preview usa sus artefactos.
+
+Un servicio cuya suite no se repitió puede tener que compilar al arrancar. El controlador le da hasta 10 minutos para empezar a escuchar en su puerto y, desde ahí, el plazo normal (`previewTimeoutSeconds`, 90 s). Si el proceso termina, falla en el acto.
+
+Uso diario: `verify <id>` y `recheck <id>` aplican estos controles automáticamente. Para investigar una caché dudosa, o ejecutar también lo que no se repite: `verify <id> --force`. Las pruebas que usan el clon (`usesDatabase: true`) y `integrationChecks` siempre se ejecutan.
 
 `show <id>` y `status` muestran el intento, grupos ejecutados/reutilizados, motivo, duración, comando actual y última actividad observada. Los logs están en `.harness/runs/<id>/attempts/<n>/`; `commands.jsonl` conserva duración/código de salida y `steps.jsonl` el resultado por grupo. Los procesos de preview que se conservan continúan escribiendo en el log del intento en que arrancaron. No se estima tiempo de razonamiento ni consumo de tokens a partir de silencios del agente.
 
@@ -297,6 +354,7 @@ La actualización se bloquea si hay cualquier trabajo abierto. Conserva `harness
 | QA añadió tests o editaste código | `recheck <id>` y nuevo QA |
 | Migración falló o cambió tras aplicarse | Tú ejecutas `reset-db <id>`, confirmas `RESTAURAR <id>` y verificas desde el mismo snapshot |
 | Límite agotado | Tú decides si ejecutar `extend <id> --cycles 5`; confirmar `AMPLIAR <id>` |
+| El cambio merece más revisión que la del carril rápido | `lane <id> full "motivo"` y seguir con el QA completo |
 | QA no converge en un criterio | Tú registras el alcance con `decision <id> "texto"`; confirmar `DECIDIR <id>` |
 | CI fallido por el cambio, o un check no obligatorio en rojo que quieres arreglar | Con el PR abierto, corregir en el worktree y `review-correction <id>`; confirmar `CORREGIR <código>` |
 | Alguien subió commits al PR | `review-correction <id>` los muestra; confirmar `CORREGIR <código>` para aceptarlos |
