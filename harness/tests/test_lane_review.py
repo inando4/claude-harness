@@ -40,7 +40,7 @@ class ReviewFixture(unittest.TestCase):
     def tearDown(self):self.fixture.tearDown()
 
     def report(self,**changes):
-        for name,data in (('desk.png',png(1280)),('phone.png',png(390))):(self.artifacts/name).write_bytes(data)
+        for name,data in (('desk.png',png(1280)),('phone.png',png(390)),('icon.png',png(48))):(self.artifacts/name).write_bytes(data)
         return dict({'version':'v1','status':'pass','findings':[],'browser':'chrome','headed':True,'visualInspection':True,
                      'criteria':[{'id':v,'status':'pass','evidence':'desk.png'} for v in ('AC-1','AC-2')],'artifacts':['desk.png','phone.png'],
                      'exploration':{'tool':'playwright-mcp','scenarios':['Requested case','Empty list'],'evidence':['desk.png','phone.png']},
@@ -74,6 +74,7 @@ class BoundedReportTests(ReviewFixture):
             ('no desktop capture',{'captures':{'phone':['phone.png']}},'Falta en captures.desktop'),
             ('no phone capture',{'captures':{'desktop':['desk.png']}},'Falta en captures.phone'),
             ('desktop shown as phone',{'captures':{'desktop':['desk.png'],'phone':['desk.png']}},'Falta en captures.phone'),
+            ('icon shown as phone',{'artifacts':['desk.png','phone.png','icon.png'],'captures':{'desktop':['desk.png'],'phone':['icon.png']}},'Falta en captures.phone'),
             ('phone shown as desktop',{'captures':{'desktop':['phone.png'],'phone':['phone.png']}},'Falta en captures.desktop'),
             ('capture not listed',{'captures':{'desktop':['desk.png'],'phone':['text.png']}},'La captura text.png debe existir'),
             ('capture that is not an image',{'artifacts':['desk.png','phone.png','text.png'],'captures':{'desktop':['desk.png'],'phone':['text.png']}},'Falta en captures.phone'),

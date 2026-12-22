@@ -21,9 +21,10 @@ class SensitivePathTests(unittest.TestCase):
         for area,paths in {
             ACCESS:'''src/pages/Login.tsx src/components/SignIn.tsx src/sign-in/index.tsx src/hooks/useAuth.ts src/lib/auth-client.ts src/context/SessionContext.tsx
                 src/components/CerrarSesion.tsx src/pages/RecuperarContraseña.tsx src/ui/NuevaClave.tsx src/roles/Tabla.tsx src/permisos/Lista.tsx src/routes/PrivateRoute.tsx
-                src/utils/tokenStorage.ts src/lib/access-token.ts src/pages/ResetPassword.tsx src/SEGURIDAD/cabeceras.ts src/pages/Register.tsx src/cuenta/Datos.tsx''',
-            PAYMENTS:'src/pages/Pagos.tsx src/pago-con-tarjeta.tsx src/PaymentForm.tsx src/checkout/index.tsx src/facturacion/Resumen.tsx src/mercado-pago/Boton.tsx src/TarjetaDeCredito.tsx public/pagos/qr.png',
-            MESSAGES:'src/components/WhatsAppButton.tsx src/whatsapp_link.ts src/lib/sendEmail.ts src/correo/Plantilla.tsx src/sms.ts src/ui/Notificaciones.tsx src/e-mail/Vista.tsx',
+                src/utils/tokenStorage.ts src/lib/access-token.ts src/pages/ResetPassword.tsx src/SEGURIDAD/cabeceras.ts src/pages/Register.tsx src/cuenta/Datos.tsx
+                src/pages/Autorizaciones.tsx src/lib/passkeys.ts src/pages/Forbidden.tsx src/admin/Accounts.tsx src/admin/cuentas.tsx''',
+            PAYMENTS:'src/pages/Pagos.tsx src/pago-con-tarjeta.tsx src/PaymentForm.tsx src/checkout/index.tsx src/facturacion/Resumen.tsx src/mercado-pago/Boton.tsx src/TarjetaDeCredito.tsx public/pagos/qr.png src/Cuotas.tsx src/cuentas-por-cobrar.tsx src/SaldoDeudas.tsx',
+            MESSAGES:'src/components/WhatsAppButton.tsx src/whatsapp_link.ts src/lib/sendEmail.ts src/correo/Plantilla.tsx src/sms.ts src/ui/Notificaciones.tsx src/e-mail/Vista.tsx src/Recordatorios.tsx src/NewsletterForm.tsx',
             DEPENDENCIES:'package.json package-lock.json pnpm-lock.yaml yarn.lock web/requirements.txt pom.xml patches/lib+1.0.patch',
             BUILD:'''vite.config.ts next.config.mjs tsconfig.json tailwind.config.js Dockerfile docker-compose.yml vercel.json nginx.conf .github/workflows/ci.yml
                 .env.local .gitignore scripts/deploy.sh deploy/web.txt public/sw.js src/environments/environment.prod.ts''',
@@ -42,9 +43,10 @@ class SensitivePathTests(unittest.TestCase):
                 self.assertEqual(lane.sensitive(path),[]);self.assertFalse(lane.server_code(path) or lane.migration(path))
 
     def test_server_code_and_migrations_inside_the_interface(self):
-        for path in ('api/send.ts','src/server/db.ts','src/pages/api/hello.ts','pages/api/hello.ts','app/users/route.ts','src/middleware.ts','functions/x.ts','src/routes/+page.server.ts'):
+        for path in ('api/send.ts','src/server/db.ts','src/pages/api/hello.ts','pages/api/hello.ts','app/users/route.ts','src/middleware.ts','functions/x.ts','src/routes/+page.server.ts',
+                     'src/routes/users/+server.ts','apps/api/src/users.ts','packages/web/src/server/db.ts'):
             with self.subTest(path=path):self.assertTrue(lane.server_code(path))
-        for path in ('src/api/clientes.ts','src/pages/Api.tsx','app/users/page.tsx','src/components/server/Status.tsx'):
+        for path in ('src/api/clientes.ts','src/pages/Api.tsx','app/users/page.tsx','src/components/server/Status.tsx','apps/web/src/api/clientes.ts','packages/ui/src/Button.tsx'):
             with self.subTest(path=path):self.assertFalse(lane.server_code(path))
         for path in ('db/migration/V2__x.sql','prisma/migrations/1/migration.sql','src/consulta.sql','migraciones/2.txt'):
             with self.subTest(path=path):self.assertTrue(lane.migration(path))
@@ -100,7 +102,13 @@ class EligibilityTests(unittest.TestCase):
         self.assertEqual(self.codes([row('public/logo.png',None,None),row('src/font.woff2',None,None)]),[])
         for value in (row('src/model.bin',None,None),row('src/link',mode='120000'),row('vendored/',None,None,mode='160000'),row('src/data.json',minified=True)):
             with self.subTest(path=value['path']):self.assertEqual(self.codes([value]),['content'])
-        self.assertEqual(self.codes([row('src/actions.ts',server=True)]),['sensitive:código de servidor dentro de la interfaz'])
+        self.assertEqual(self.codes([row('src/actions.ts',server=True)]),['sensitive:código que no corre en el navegador'])
+
+    def test_the_views_of_a_server_rendered_project_are_not_the_interface(self):
+        for path in ('clients/views.py','app/Http/Lista.php','src/main/java/app/Lista.java','lib/lista.rb','internal/lista.go','Pages/Lista.cshtml.cs'):
+            with self.subTest(path=path):self.assertEqual(self.codes([row(path)]),['sensitive:código que no corre en el navegador'])
+        for path in ('templates/lista.html','resources/views/lista.blade.php','app/views/lista.html.erb','static/lista.js','Pages/Lista.cshtml','tests/test_lista.py'):
+            with self.subTest(path=path):self.assertEqual(self.codes([row(path)]),[])
 
     def test_a_disabled_or_undefined_lane_says_so_first(self):
         self.assertEqual(self.codes([row('src/a.tsx')],blocked='No'),['settings'])
@@ -167,7 +175,13 @@ class LaneTests(unittest.TestCase):
 
     def test_content_that_the_path_does_not_tell(self):
         (self.front/'src/data.js').write_text('x'*2500);(self.front/'src/actions.js').write_text("'use server'\nexport const a=1\n")
-        self.decide();self.assertEqual(self.codes(),['sensitive:código de servidor dentro de la interfaz','content'])
+        self.decide();self.assertEqual(self.codes(),['sensitive:código que no corre en el navegador','content'])
+
+    def test_removing_an_action_of_the_server_is_noticed_too(self):
+        action=self.front/'src/actions.js';action.write_text("'use server'\nexport const a=1\n")
+        self.fx.git(self.front,'add','.');self.fx.git(self.front,'commit','-qm','Server action');self.s['repositories']['front']['base']=self.fx.head(self.front)
+        for change in (action.unlink,lambda:action.write_text('export const a=1\n')):
+            self.s['lane']=lane.initial();change();self.decide();self.assertEqual(self.codes(),['sensitive:código que no corre en el navegador'])
 
     def test_the_interface_is_the_folder_of_the_preview_service(self):
         services=h.config()['services']
@@ -178,6 +192,12 @@ class LaneTests(unittest.TestCase):
         self.configure(services=services+[{'name':'admin','repo':'front','command':['true'],'healthPath':'/'}])
         self.assertIn('comparte carpeta con otro servicio',lane.rules(self.ctx)['blocked'])
         self.configure(fastLane={'paths':['src/**']});self.assertIsNone(lane.rules(self.ctx)['blocked'])
+
+    def test_a_service_known_only_to_the_adapter_is_not_a_scope(self):
+        cfg=h.config();cfg['services']=cfg['services'][:1];cfg['previewService']='web'
+        with patch.object(self.ctx,'config',return_value=cfg):
+            self.assertIn('no dice en qué carpeta está la interfaz',lane.rules(self.ctx)['blocked'])
+            cfg['fastLane']={'paths':[{'repo':'front','glob':'src'}]};self.assertIsNone(lane.rules(self.ctx)['blocked'])
 
     def test_a_single_repository_needs_a_folder_or_explicit_paths(self):
         cfg=h.config();cfg.pop('repositories');cfg.pop('primaryRepository');cfg['checks'].pop();cfg['testReports'].pop('frontend')

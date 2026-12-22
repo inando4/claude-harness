@@ -2,7 +2,7 @@
 
 Para cambios pequeños que solo tocan la interfaz. **El carril lo decide el controlador**, nunca un modelo: cada `verify` lee el cambio real y deja en `brief.lane` el resultado y sus motivos. Antes del primer `verify` está «por decidir».
 
-Exige todo esto: solo cambia la interfaz (la carpeta del servicio que se abre para revisar), hasta 150 líneas de producto entre añadidas y borradas, sin migraciones y sin zonas sensibles: sesión, permisos y seguridad, pagos, mensajes automáticos, dependencias, configuración y despliegue, código de servidor y app móvil nativa. Lo demás, y cualquier duda, va por el completo. No partas ni disimules un cambio para que quepa y no prometas el rápido antes de que lo diga el controlador.
+Exige todo esto: solo cambia la interfaz (la carpeta del servicio que se abre para revisar), hasta 150 líneas de producto entre añadidas y borradas, sin migraciones y sin zonas sensibles: sesión, permisos y seguridad, pagos, mensajes automáticos, dependencias, configuración y despliegue, código que no corre en el navegador y app móvil nativa. Lo demás, y cualquier duda, va por el completo. No partas ni disimules un cambio para que quepa y no prometas el rápido antes de que lo diga el controlador.
 
 Lo que no aparece aquí funciona como en SKILL.md: worktrees, `verify`, aprobación del usuario, PR, CI, su merge, limpieza y correcciones.
 

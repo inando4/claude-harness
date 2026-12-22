@@ -14,7 +14,7 @@ MAX_LINES=150
 LONG_LINE=2000
 SHOWN=60
 DESKTOP=900
-PHONE=500
+PHONE=(300,500)
 LABELS={'fast':'rápido','full':'completo','pending':'por decidir'}
 SEVERITY={'high':{'alta','critica','grave','bloqueante','high','critical','severe','blocker'},
           'other':{'media','moderada','baja','leve','menor','medium','moderate','low','minor'}}
@@ -25,22 +25,23 @@ STYLES={'.css','.scss','.sass','.less','.styl','.pcss'}
 # Whole words of a path, without accents and in lower case: author is not auth, control is not rol.
 WORDS={
     'acceso, sesión, permisos o seguridad':'''
-        login logins logout logon signin signup signout register registration ingresar entrar acceder registrarse account cuenta auth authn authz authentication authenticate authenticated authenticator
-        authorization authorize authorized unauthorized autenticacion autenticar autenticado autorizacion autorizar autorizado
-        oauth oidc openid sso saml jwt mfa otp totp 2fa twofactor session sessions sesion sesiones
+        login logins logout logon signin signup signout register registration ingresar entrar acceder registrarse account accounts cuenta cuentas auth authn authz authentication authenticate authenticated authenticator
+        authorization authorize authorized unauthorized forbidden autenticacion autenticar autenticado autorizacion autorizaciones autorizar autorizado autorizada autorizados autorizadas
+        oauth oidc openid sso saml jwt mfa otp totp 2fa twofactor passkey passkeys webauthn biometric biometrics biometria biometrico session sessions sesion sesiones
         permission permissions permiso permisos role roles rol rbac acl privilege privileges privilegio privilegios
         security seguridad password passwords passwd passcode contrasena contrasenas clave claves credential credentials credencial credenciales
         token tokens secret secrets secreto secretos csrf xsrf captcha recaptcha apikey apikeys access acceso accesos
         guard guards protected protegido protegida protegidas private privado privada privados privadas impersonate impersonation suplantar suplantacion
-        crypto encrypt encrypted encryption cifrado cifrar''',
+        crypto encrypt encrypted encryption decrypt decryption cifrado cifrar descifrar''',
     'pagos':'''
-        payment payments pay paywall pago pagos pagar billing invoice invoices factura facturas facturacion facturar checkout
+        payment payments pay paywall pago pagos pagar pagado pagada pagados pagadas cuota cuotas abono abonos deuda deudas billing invoice invoices factura facturas facturacion facturar checkout
         cobro cobros cobrar cobranza cobranzas refund refunds reembolso reembolsos subscription subscriptions suscripcion suscripciones
         voucher vouchers comprobante comprobantes boleta boletas wallet billetera payroll nomina nominas
         creditcard creditcards tarjetacredito tarjetadecredito payout payouts stripe paypal culqi niubiz izipay mercadopago yape plin''',
     'mensajes automáticos':'''
         mail mails mailer mailing mailto email emails correo correos smtp whatsapp wsp sms twilio sendgrid mailgun telegram
-        notification notifications notificacion notificaciones notify notifier notificar notificador webpush messaging mensajeria''',
+        notification notifications notificacion notificaciones notify notifier notificar notificador webpush messaging mensajeria
+        reminder reminders recordatorio recordatorios newsletter newsletters''',
 }
 WORDS={area:set(text.split()) for area,text in WORDS.items()}
 # The same word with one of these beside it means something else.
@@ -63,6 +64,8 @@ INFRASTRUCTURE={'ci','deploy','deployment','despliegue','infra','infrastructure'
 NATIVE=re.compile(r'androidmanifest\.xml|info\.plist|google-services\.json|googleservice-info\.plist|podfile.*|capacitor\.config\..*|eas\.json|.*\.(pbxproj|xcconfig|xcscheme|xcworkspacedata|entitlements|keystore|jks)')
 SOURCE={'src','app','lib','public','assets','static','components','pages','features'}
 SERVER={'api','server','servidor','backend','functions','supabase','netlify','prisma','workers'}
+# No browser runs these: in a server-rendered project only its templates and assets are the interface.
+LANGUAGES=re.compile(r'.*(?<!\.blade)\.(py|rb|php|java|kts?|scala|groovy|go|rs|cs|vb|exs?|erl|clj|pl|lua)')
 SUITES={'e2e','test','tests','spec','specs','playwright','cypress','pruebas'}
 MIGRATIONS={'migration','migrations','migracion','migraciones','alembic','flyway','liquibase'}
 
@@ -110,8 +113,11 @@ def server_code(path):
     """Handlers that live inside a web project but do not run in the browser."""
     p=PurePosixPath(path);folders=[v.lower() for v in p.parts[:-1]];stem=p.name.split('.')[0].lower()
     if folders and (folders[0] in SERVER or folders[:2]==['src','server']):return True
+    # A workspace keeps each application in its own folder.
+    if len(folders)>1 and folders[0] in {'apps','packages'}:return folders[1] in SERVER or server_code('/'.join(p.parts[2:]))
     inside=folders[1:] if folders[:1]==['src'] else folders
-    return inside[:2]==['pages','api'] or (inside[:1]==['app'] and stem=='route') or (not inside and stem in {'middleware','proxy','server'}) or '.server.' in p.name.lower()
+    return (inside[:2]==['pages','api'] or (inside[:1]==['app'] and stem=='route') or (not inside and stem in {'middleware','proxy','server'}) or
+            stem=='+server' or '.server.' in p.name.lower())
 
 
 def migration(path):
@@ -155,9 +161,10 @@ def evaluate(rows,rules):
     def covered(v,patterns):return any(repo==v['repo'] and matches(p,v['path']) for repo,p in patterns)
     # Inside the interface, its own folder says nothing about each file.
     def local(v):return v['path'][len(rules['cwd'])+1:] if v['repo']==rules['repo'] and v['path'].startswith(rules['cwd']+'/') else v['path']
+    def test(v):return test_file(v['path']) or test_file(local(v)) or covered(v,rules['tests'])
     def note(code,text,selected):
         if selected:found.append(reason(code,text,listing(selected)))
-    counted=[v for v in product if not test_file(v['path']) and not test_file(local(v)) and not covered(v,rules['tests'])]
+    counted=[v for v in product if not test(v)]
     lines=sum((v['added'] or 0)+(v['deleted'] or 0) for v in counted)
     if rules['blocked']:found.append(reason('settings',rules['blocked']))
     else:note('scope','Cambia archivos fuera de la interfaz',[v for v in product if not covered(v,rules['paths']) or covered(v,rules['excluded'])])
@@ -165,7 +172,7 @@ def evaluate(rows,rules):
     note('migration','Cambia migraciones o SQL',[v for v in product if migration(v['path']) or covered(v,rules['migrations'])])
     for v in product:
         selected=sensitive(local(v))
-        if server_code(local(v)) or v.get('server'):selected.append('código de servidor dentro de la interfaz')
+        if server_code(local(v)) or v.get('server') or (LANGUAGES.fullmatch(v['path'].lower()) and not test(v)):selected.append('código que no corre en el navegador')
         if covered(dict(v,path=v['path'].lower()),[(repo,p.lower()) for repo,p in rules['sensitive']]):selected.append('rutas que la configuración marca como sensibles')
         for area in selected:areas.setdefault(area,[]).append(v)
     for area,selected in areas.items():note('sensitive:'+area,'Toca '+area,selected)
@@ -190,10 +197,12 @@ def rules(h):
     cfg=h.config();own=cfg.get('fastLane') or {};primary=h.repositories_module().primary(h)
     services=cfg.get('services') or [];main=cfg.get('previewService',h.adapter_call('service_names')[0])
     def place(v):return v.get('repo') or primary,folder(v.get('cwd','.'))
-    repo,cwd=place(next((v for v in services if v['name']==main),{}))
+    declared=next((v for v in services if v['name']==main),None);repo,cwd=place(declared or {})
     beside=[place(v) for v in services if v['name']!=main and place(v)[0]==repo]
     explicit=entries(own.get('paths') or [],repo);blocked=None
     if own.get('enabled',True) is False:blocked='El carril rápido está desactivado en la configuración'
+    elif not explicit and declared is None:
+        blocked='La configuración no dice en qué carpeta está la interfaz: declara fastLane.paths'
     elif not explicit and not cwd and len(h.repository_roots())==1:
         blocked='La interfaz ocupa todo el proyecto: declara fastLane.paths para separar qué es interfaz'
     elif not explicit and (repo,cwd) in beside:
@@ -223,19 +232,22 @@ def validate(h):
     for repo,pattern in entries(sum(lists,[]),rules(h)['repo']):h.safe_path(h.repository_root(None,repo),pattern)
 
 
-def content(path):
-    """What a path does not tell: code written for machines, and actions that run on the server."""
-    if path.suffix.lower() in ASSETS or path.is_symlink() or not path.is_file():return {}
-    lines=path.read_bytes().split(b'\n')
-    return {'minified':any(len(v)>LONG_LINE for v in lines),'server':any(re.match(rb"\s*(['\"])use server\1",v) for v in lines)}
+def content(h,tree,base,row):
+    """What a path does not tell: code written for machines, and actions that run on the server or used to."""
+    path=Path(tree)/row['path']
+    if path.suffix.lower() in ASSETS or path.is_symlink():return {}
+    now=path.read_bytes() if path.is_file() else b''
+    before=h.publication_module().git(h,tree,'show',base+':'+row['path'],check=False).stdout if row['deleted'] else b''
+    return {'minified':any(len(v)>LONG_LINE for v in now.split(b'\n')),
+            'server':any(re.search(rb"(?m)^\s*(['\"])use server\1",v) for v in (now,before))}
 
 
 def collect(h,s):
-    rows=[]
+    rows=[];bases=h.repositories_module().bases(h,s)
     for name,tree in h.repository_roots(s).items():
         for row in h.repositories_module().changes(h,s,name):
             documentation=h.documentation_path(row['path'])
-            rows.append(dict(row,repo=name,documentation=documentation,**({} if documentation else content(Path(tree)/row['path']))))
+            rows.append(dict(row,repo=name,documentation=documentation,**({} if documentation else content(h,tree,bases[name],row))))
     return rows
 
 
@@ -337,7 +349,7 @@ def report_errors(h,s,report,criteria):
     captures=report.get('captures') if isinstance(report.get('captures'),dict) else {}
     folder=h.jobdir(s['id'])/'artifacts';listed=report.get('artifacts') if isinstance(report.get('artifacts'),list) else []
     for field,fits,wanted in (('desktop',lambda v:v>=DESKTOP,f'escritorio ({DESKTOP} px de ancho o más)'),
-                              ('phone',lambda v:v<=PHONE,f'teléfono ({PHONE} px de ancho o menos; por ejemplo, browser_resize a 390x844)')):
+                              ('phone',lambda v:PHONE[0]<=v<=PHONE[1],f'teléfono (de {PHONE[0]} a {PHONE[1]} px de ancho; por ejemplo, browser_resize a 390x844)')):
         names=captures.get(field) if isinstance(captures.get(field),list) else [];found=False
         for name in names:
             path=folder/name if isinstance(name,str) else folder
