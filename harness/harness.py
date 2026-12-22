@@ -132,6 +132,7 @@ def validate_config():
     require(names and len(set(names)) == len(names), 'Declara servicios con nombres únicos.')
     require(all(re.fullmatch(r'[a-z][a-z0-9_]*', n) for n in names), 'Nombre de servicio inválido.')
     require(cfg.get('previewService', names[0]) in names, 'previewService debe ser uno de los servicios.')
+    if 'fastLane' in cfg:runtime_module('lane').validate(CoreContext())
 
 
 def controller_version():
@@ -725,7 +726,7 @@ def prepare(a):
              'snapshotSha256': sha(snapshot) if snapshot else None,
              'ports': ports, 'httpPort': ports[config().get('previewService', next(iter(ports)))], 'cycles': 0,
              'configVersion': hashlib.sha256(json.dumps(config(), sort_keys=True).encode()).hexdigest(),
-             'stateVersion': 2, 'specReadiness': spec_readiness,
+             'stateVersion': 2, 'specReadiness': spec_readiness, 'lane': runtime_module('lane').initial(getattr(a, 'full', False)),
              'testAccount': a.test_account, 'sessionId': str(uuid.uuid4())}
         if getattr(a, 'session_id', None):
             s['sessionId'] = a.session_id
@@ -990,6 +991,7 @@ def verify(s, force=False):
         before = job_fingerprint(s)
         d = jobdir(s['id'])
         prune_previews(s)
+        runtime_module('lane').decide(CoreContext(),s)
         s['tests'] = adapter_call('checks', s)
         if config()['adapter']=='adapters/commands.py':
             verification_module().validate_receipts(CoreContext(),s)
@@ -1151,6 +1153,7 @@ def brief(s):
     cfg=config()
     value={k:s.get(k) for k in ('id','stage','worktrees','worktree','specs','qaVersion','approvedCandidate','testAccount','ports','url','cycles')}
     value['specs']=spec_paths(s)
+    value['lane']=runtime_module('lane').brief(s)
     value['execution']=runtime_module('execution').observed(s)
     value['synchronization']=runtime_module('synchronization').brief(s)
     value['cycleLimit']=s.get('maxCycles',cfg['maxCorrectionCycles'])
@@ -1281,8 +1284,9 @@ def finish(s):
 
 
 def public(s):
-    return {k: s.get(k) for k in ('id', 'stage', 'branch', 'worktree', 'worktrees', 'repositories', 'specs', 'url', 'database',
-            'dbPort', 'ports', 'schema', 'snapshotSha256', 'testAccount', 'cycles', 'specCompletion', 'approvedCandidate', 'sessionId', 'backgroundId', 'conversation')}
+    value = {k: s.get(k) for k in ('id', 'stage', 'branch', 'worktree', 'worktrees', 'repositories', 'specs', 'url', 'database',
+             'dbPort', 'ports', 'schema', 'snapshotSha256', 'testAccount', 'cycles', 'specCompletion', 'approvedCandidate', 'sessionId', 'backgroundId', 'conversation')}
+    return dict(value, lane=runtime_module('lane').brief(s))
 
 
 def close_corrections(s):
