@@ -241,9 +241,13 @@ class PullRequestTests(unittest.TestCase):
         self.assertNotIn('documentación actualizada',text);self.assertNotIn('plan.txt',text)
 
     def test_documentation_is_only_claimed_when_it_changed(self):
-        self.s['lane']=fast();(self.fx.web/'docs').mkdir();(self.fx.web/'docs/guide.md').write_text('New behaviour');self.fx.refreeze()
-        for name in ('back','front'):self.fx.pub.commit(h.CoreContext(),self.s,name)
-        self.assertIn('documentación actualizada',self.body())
+        self.s['lane']=fast()
+        # The documenter keeps docs/; the implementer updates a document outside it, such as DESIGN.md.
+        for path in ('docs/guide.md','DESIGN.md'):
+            with self.subTest(path=path):
+                document=self.fx.web/path;document.parent.mkdir(exist_ok=True);document.write_text('New behaviour');self.fx.refreeze()
+                for name in ('back','front'):self.fx.pub.commit(h.CoreContext(),self.s,name)
+                self.assertIn('documentación actualizada',self.body());document.unlink()
 
     def test_full_lane_gives_generic_reasons_without_anyones_words(self):
         value=lane.initial();lane.raised(value,lane.evaluate([{'repo':'back','path':'src/pagos/plan.ts','added':900,'deleted':0,'mode':'100644'}],

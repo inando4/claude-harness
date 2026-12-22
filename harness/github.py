@@ -157,7 +157,7 @@ def ensure_pr(h,s,name):
             files=[v for row in s['publication']['repos'].values() for v in
                    h.run(['git','diff','--name-only','-z',row['base'],row['commit']],cwd=row['worktree']).split('\0')]
             validation=('Validación local aprobada por QA acotado a las pantallas cambiadas, en escritorio y teléfono, y por revisión humana; '
-                        +('documentación actualizada.' if any(h.documentation_path(v) for v in files) else 'sin cambios de documentación.'))
+                        +('documentación actualizada.' if any(h.documentation_path(v) or v.endswith('.md') for v in files) else 'sin cambios de documentación.'))
         body.write_text('Implementa '+title+'.\n\n'+validation+'\n\n'+lane.published(h,s)+'\n\n'
                         +'Pruebas: '+json.dumps(counts,ensure_ascii=False)+'.\n\n'+criteria+'\n'
                         +('\nDecisiones de alcance del usuario durante el trabajo:\n'+decisions if decisions else ''))
