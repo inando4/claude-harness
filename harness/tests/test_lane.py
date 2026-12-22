@@ -109,6 +109,8 @@ class EligibilityTests(unittest.TestCase):
             with self.subTest(path=path):self.assertEqual(self.codes([row(path)]),['sensitive:código que no corre en el navegador'])
         for path in ('templates/lista.html','resources/views/lista.blade.php','app/views/lista.html.erb','static/lista.js','Pages/Lista.cshtml','tests/test_lista.py'):
             with self.subTest(path=path):self.assertEqual(self.codes([row(path)]),[])
+        # Outside the interface one reason is enough.
+        for path in ('api/send.ts','clients/views.py'):self.assertEqual(self.codes([row(path,repo='main',server=True)]),['scope'])
 
     def test_a_disabled_or_undefined_lane_says_so_first(self):
         self.assertEqual(self.codes([row('src/a.tsx')],blocked='No'),['settings'])

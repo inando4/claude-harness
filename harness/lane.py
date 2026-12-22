@@ -161,18 +161,21 @@ def evaluate(rows,rules):
     def covered(v,patterns):return any(repo==v['repo'] and matches(p,v['path']) for repo,p in patterns)
     # Inside the interface, its own folder says nothing about each file.
     def local(v):return v['path'][len(rules['cwd'])+1:] if v['repo']==rules['repo'] and v['path'].startswith(rules['cwd']+'/') else v['path']
+    def inside(v):return covered(v,rules['paths']) and not covered(v,rules['excluded'])
     def test(v):return test_file(v['path']) or test_file(local(v)) or covered(v,rules['tests'])
     def note(code,text,selected):
         if selected:found.append(reason(code,text,listing(selected)))
     counted=[v for v in product if not test(v)]
     lines=sum((v['added'] or 0)+(v['deleted'] or 0) for v in counted)
     if rules['blocked']:found.append(reason('settings',rules['blocked']))
-    else:note('scope','Cambia archivos fuera de la interfaz',[v for v in product if not covered(v,rules['paths']) or covered(v,rules['excluded'])])
+    else:note('scope','Cambia archivos fuera de la interfaz',[v for v in product if not inside(v)])
     if lines>rules['limit']:found.append(reason('lines',f'Cambia {many(lines,"línea")} de producto y el máximo es {rules["limit"]}'))
     note('migration','Cambia migraciones o SQL',[v for v in product if migration(v['path']) or covered(v,rules['migrations'])])
     for v in product:
         selected=sensitive(local(v))
-        if server_code(local(v)) or v.get('server') or (LANGUAGES.fullmatch(v['path'].lower()) and not test(v)):selected.append('código que no corre en el navegador')
+        # Outside the interface the scope already says it.
+        if inside(v) and (server_code(local(v)) or v.get('server') or (LANGUAGES.fullmatch(v['path'].lower()) and not test(v))):
+            selected.append('código que no corre en el navegador')
         if covered(dict(v,path=v['path'].lower()),[(repo,p.lower()) for repo,p in rules['sensitive']]):selected.append('rutas que la configuración marca como sensibles')
         for area in selected:areas.setdefault(area,[]).append(v)
     for area,selected in areas.items():note('sensitive:'+area,'Toca '+area,selected)
