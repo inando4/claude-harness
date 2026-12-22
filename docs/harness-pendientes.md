@@ -25,7 +25,7 @@ Estado de la distribución pública: 22 de diciembre de 2026. Esta lista registr
    - La vista previa local no se reconstruye con la corrección.
    - Un check obligatorio que quede en rojo después de fusionar impide la limpieza hasta que pase.
 7. **Registro de eventos.** Las consultas de CI y PR escriben un evento cada vez, aunque nada cambie. Solo los checks no obligatorios se registran por cambio.
-8. **Carril rápido.** El controlador mide rutas, líneas y zonas sensibles; no entiende el comportamiento. Límites conocidos:
+8. **Carril rápido.** El controlador mide rutas, líneas, zonas sensibles y señales de sesión o permisos en el código; no entiende el comportamiento. Límites conocidos:
    - Un cambio de pocas líneas en un componente compartido puede afectar a muchas pantallas y seguir en el rápido. Lo cubren el QA independiente, que puede subirlo de carril, el CI y tu revisión.
    - Una palabra sensible en una ruta basta para el completo, aunque el cambio sea inocuo; también en los tests.
    - El texto del PR se escribe al crearlo. Si el trabajo vuelve a implementación con el PR abierto y pasa al completo, el PR conserva el texto anterior; `show` tiene el vigente.

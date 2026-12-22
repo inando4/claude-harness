@@ -23,8 +23,9 @@ IMAGES={'.png','.jpg','.jpeg','.gif','.webp','.avif','.ico','.svg'}
 STYLES={'.css','.scss','.sass','.less','.styl','.pcss'}
 
 # Whole words of a path, without accents and in lower case: author is not auth, control is not rol.
+ACCESS='acceso, sesión, permisos o seguridad'
 WORDS={
-    'acceso, sesión, permisos o seguridad':'''
+    ACCESS:'''
         login logins logout logon signin signup signout register registration ingresar entrar acceder registrarse account accounts cuenta cuentas auth authn authz authentication authenticate authenticated authenticator
         authorization authorize authorized unauthorized forbidden autenticacion autenticar autenticado autorizacion autorizaciones autorizar autorizado autorizada autorizados autorizadas
         oauth oidc openid sso saml jwt mfa otp totp 2fa twofactor passkey passkeys webauthn biometric biometrics biometria biometrico session sessions sesion sesiones
@@ -66,6 +67,13 @@ SOURCE={'src','app','lib','public','assets','static','components','pages','featu
 SERVER={'api','server','servidor','backend','functions','supabase','netlify','prisma','workers'}
 # No browser runs these: in a server-rendered project only its templates and assets are the interface.
 LANGUAGES=re.compile(r'.*(?<!\.blade)\.(py|rb|php|java|kts?|scala|groovy|go|rs|cs|vb|exs?|erl|clj|pl|lua)')
+# The client that keeps or sends the session, whatever its name is: every line of that file matters.
+SESSION=re.compile(rb'''\bAuthorization['"]?\s*[\]:=,)]|['"`]Bearer\s|\bdocument\.cookie\b|\bwithCredentials\b|\bcredentials:\s*['"]include
+    |['"`]([\w-]+[_-])?(token|jwt)['"`]|\b(Can(Activate|Match|Load)|HttpInterceptor)(Fn|Child)?\b''',re.X)
+# What somebody may see or do. Only in the lines that change: many screens mention a role.
+PERMISSION=re.compile(rb'''\b(rol|role)\s*[!=]==?|[!=]==?\s*[\w.?]*\.(rol|role)\b|\.(roles|permisos|permissions)\b
+    |\b(has|tiene)(Any)?(Role|Rol|Permission|Permiso)|\b(is|es)Admin|\bcan(Activate|Match|Load)''',re.X)
+COMMENT=re.compile(rb'\s*(//|/?\*|<!--)')
 SUITES={'e2e','test','tests','spec','specs','playwright','cypress','pruebas'}
 MIGRATIONS={'migration','migrations','migracion','migraciones','alembic','flyway','liquibase'}
 
@@ -176,6 +184,7 @@ def evaluate(rows,rules):
         # Outside the interface the scope already says it.
         if inside(v) and (server_code(local(v)) or v.get('server') or (LANGUAGES.fullmatch(v['path'].lower()) and not test(v))):
             selected.append('código que no corre en el navegador')
+        if inside(v) and v.get('access') and not test(v) and ACCESS not in selected:selected.append(ACCESS)
         if covered(dict(v,path=v['path'].lower()),[(repo,p.lower()) for repo,p in rules['sensitive']]):selected.append('rutas que la configuración marca como sensibles')
         for area in selected:areas.setdefault(area,[]).append(v)
     for area,selected in areas.items():note('sensitive:'+area,'Toca '+area,selected)
@@ -235,14 +244,19 @@ def validate(h):
     for repo,pattern in entries(sum(lists,[]),rules(h)['repo']):h.safe_path(h.repository_root(None,repo),pattern)
 
 
+def signs(before,now):
+    """What a path does not tell, in a file as it was and as it is: removing something also counts."""
+    versions=[v.split(b'\n') for v in (before,now)]
+    code=[[line for line in lines if not COMMENT.match(line)] for lines in versions]
+    return {'minified':any(len(v)>LONG_LINE for v in versions[1]),
+            'server':any(re.search(rb"(?m)^\s*(['\"])use server\1",v) for v in (before,now)),
+            'access':any(SESSION.search(line) for lines in code for line in lines) or any(PERMISSION.search(line) for line in set(code[0])^set(code[1]))}
+
+
 def content(h,tree,base,row):
-    """What a path does not tell: code written for machines, and actions that run on the server or used to."""
     path=Path(tree)/row['path']
     if path.suffix.lower() in ASSETS or path.is_symlink():return {}
-    now=path.read_bytes() if path.is_file() else b''
-    before=h.publication_module().git(h,tree,'show',base+':'+row['path'],check=False).stdout if row['deleted'] else b''
-    return {'minified':any(len(v)>LONG_LINE for v in now.split(b'\n')),
-            'server':any(re.search(rb"(?m)^\s*(['\"])use server\1",v) for v in (now,before))}
+    return signs(h.publication_module().git(h,tree,'show',base+':'+row['path'],check=False).stdout,path.read_bytes() if path.is_file() else b'')
 
 
 def collect(h,s):

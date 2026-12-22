@@ -216,7 +216,7 @@ También vale `rápido`. Ese mensaje es la autorización: el hook guarda tus pal
 | Solo cambia la interfaz | Archivos dentro de la carpeta (`repo` y `cwd`) del servicio de `previewService`, o de su suite E2E |
 | Hasta 150 líneas de producto | Añadidas más borradas, con los archivos nuevos. No cuentan tests, documentación ni specs |
 | Sin migraciones | Tampoco otros archivos SQL |
-| Sin zonas sensibles | Palabras de la ruta, en español o inglés, sobre sesión, permisos y seguridad, pagos o mensajes automáticos; dependencias; configuración, compilación y despliegue; código que no corre en el navegador, como una API o archivos Python, PHP o Java; app móvil nativa |
+| Sin zonas sensibles | Palabras de la ruta, en español o inglés, sobre sesión, permisos y seguridad, pagos o mensajes automáticos; el código que guarda o envía la sesión y las líneas que comprueban roles o permisos, aunque la ruta no lo diga; dependencias; configuración, compilación y despliegue; código que no corre en el navegador, como una API o archivos Python, PHP o Java; app móvil nativa |
 | Todo se puede medir | Una imagen o fuente sí; otro binario, un enlace o código minificado, no |
 | Nadie pidió el completo | Tú, con `/harness completo specs/Ready/mi-feature.md`, o quien coordina o revisa |
 

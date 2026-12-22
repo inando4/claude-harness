@@ -51,6 +51,18 @@ class SensitivePathTests(unittest.TestCase):
         for path in ('db/migration/V2__x.sql','prisma/migrations/1/migration.sql','src/consulta.sql','migraciones/2.txt'):
             with self.subTest(path=path):self.assertTrue(lane.migration(path))
 
+    def test_session_and_permission_code_is_recognized_by_its_content(self):
+        for line in ("headers.Authorization = `Bearer ${value}`","{ headers: { 'Authorization': header } }","if (!req.headers.has('Authorization')) return","document.cookie = 'a=1'",
+                     "fetch(url, { credentials: 'include' })","{ withCredentials: true }","const KEY = 'portal_token'","params.get('token')","export const guard: CanActivateFn = () => true"):
+            # The whole file matters: another line of the client that sends the session can break it too.
+            with self.subTest(line=line):self.assertTrue(lane.signs(line.encode()+b'\nretry(1)',line.encode()+b'\nretry(2)')['access'])
+        for line in ("if (user.role === 'admin') show()","if (x.rol !== 'JEFE') return","visible = tienePermiso('editar')","user.permissions.includes('edit')","{ canActivate: [guard] }"):
+            with self.subTest(line=line):
+                self.assertTrue(lane.signs(b'',line.encode())['access']);self.assertTrue(lane.signs(line.encode(),b'')['access'])
+                self.assertFalse(lane.signs(line.encode()+b'\nwidth: 1',line.encode()+b'\nwidth: 2')['access'])
+        for line in ('<div role="button">',"// sends the token as `Bearer x`"," * Authorization: explained here","color: var(--token)","import tokens from './tokens'","const author = 'Ana'","credentials: 'omit'"):
+            with self.subTest(line=line):self.assertFalse(lane.signs(b'',line.encode())['access'])
+
     def test_product_folders_named_like_tests_still_count(self):
         for path in ('src/App.test.tsx','e2e/home.spec.ts','tests/helper.ts','src/__tests__/a.ts','cypress/x.js','src/test/setup.ts'):self.assertTrue(lane.test_file(path),path)
         for path in ('src/pruebas/Lista.tsx','src/PersonalityTest.tsx','src/tests/Lista.tsx','e2e','src/latest.ts'):self.assertFalse(lane.test_file(path),path)
@@ -178,6 +190,14 @@ class LaneTests(unittest.TestCase):
     def test_content_that_the_path_does_not_tell(self):
         (self.front/'src/data.js').write_text('x'*2500);(self.front/'src/actions.js').write_text("'use server'\nexport const a=1\n")
         self.decide();self.assertEqual(self.codes(),['sensitive:código que no corre en el navegador','content'])
+
+    def test_the_client_that_sends_the_session_is_full_whatever_its_name(self):
+        gate=self.front/'src/gate.js';gate.write_text('headers.Authorization = value\nretries = 1\n');(self.front/'src/app.test.js').write_text("store('token')\n")
+        self.fx.git(self.front,'add','.');self.fx.git(self.front,'commit','-qm','Client');self.s['repositories']['front']['base']=self.fx.head(self.front)
+        (self.front/'src/app.test.js').write_text("store('token', 2)\n");(self.front/'src/app.js').write_text('small')
+        self.assertEqual(self.decide()['name'],'fast')
+        gate.write_text('headers.Authorization = value\nretries = 2\n');self.decide()
+        self.assertEqual((self.s['lane']['name'],self.codes()),('full',['sensitive:'+ACCESS]));self.assertIn('src/gate.js',self.s['lane']['reasons'][0]['text'])
 
     def test_removing_an_action_of_the_server_is_noticed_too(self):
         action=self.front/'src/actions.js';action.write_text("'use server'\nexport const a=1\n")
