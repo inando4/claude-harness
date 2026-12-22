@@ -13,7 +13,11 @@ import unicodedata
 MAX_LINES=150
 LONG_LINE=2000
 SHOWN=60
+DESKTOP=900
+PHONE=500
 LABELS={'fast':'rápido','full':'completo','pending':'por decidir'}
+SEVERITY={'high':{'alta','critica','grave','bloqueante','high','critical','severe','blocker'},
+          'other':{'media','moderada','baja','leve','menor','medium','moderate','low','minor'}}
 ASSETS=set('.png .jpg .jpeg .gif .webp .avif .ico .svg .woff .woff2 .ttf .otf .eot .mp4 .webm .mp3 .wav .ogg .pdf'.split())
 IMAGES={'.png','.jpg','.jpeg','.gif','.webp','.avif','.ico','.svg'}
 STYLES={'.css','.scss','.sass','.less','.styl','.pcss'}
@@ -269,15 +273,115 @@ def decide(h,s):
     h.save(s,'lane_'+lane['name'])
 
 
+def escalate(h,s,target,motive):
+    """The only order an agent can give about the lane, and the controller never takes it back."""
+    h.require(target=='full','Solo se puede pasar al carril completo (full). El rápido lo decide el controlador en verify, con el cambio real.')
+    motive=' '.join((motive or '').split()).rstrip('.')
+    h.require(0<len(motive)<=500,'Escribe el motivo en un texto de hasta 500 caracteres.')
+    lane=s.get('lane')
+    if lane is None or lane['name']=='full':return
+    h.require(s['stage'] in {'implementing','checking','ready_for_qa','qa','awaiting_human_approval','blocked','paused'} and not s.get('approval'),
+              'El carril se cambia antes de la aprobación. Si la entrega aprobada necesita una revisión completa, usa feedback.')
+    raised(lane,[reason('requested','Lo pidió quien coordina o revisa el trabajo',motive)])
+    if s['stage']=='awaiting_human_approval':
+        # A bounded review does not certify the full lane; checks and previews stay valid.
+        for key in ('qa','approvedCandidate','reviewRequest','userConsent','docsBaseline','productBaseline'):s.pop(key,None)
+        s['stage']='ready_for_qa'
+    h.save(s,'lane_full_requested')
+
+
+def severity(finding):
+    value=finding.get('severity') if isinstance(finding,dict) else None
+    plain=unicodedata.normalize('NFKD',value).encode('ascii','ignore').decode().strip().lower() if isinstance(value,str) else ''
+    return next((level for level,names in SEVERITY.items() if plain in names),None)
+
+
+def judge(s,report):
+    """A serious finding or a second rejection means that the change was not that small."""
+    if not fast(s) or report['status']=='pass':return
+    lane=s['lane'];found=[]
+    if any(severity(v)=='high' for v in report['findings']):found.append(reason('severity','QA encontró un hallazgo grave'))
+    if report['status']=='fail':
+        lane['failedRounds']+=1
+        if lane['failedRounds']>1:found.append(reason('rounds','QA rechazó el cambio dos veces'))
+    if found:raised(lane,found)
+
+
+def width(path):
+    """Pixels of a PNG or JPEG, read from its header; None when it is not one."""
+    with path.open('rb') as f:
+        head=f.read(24)
+        if head.startswith(b'\x89PNG\r\n\x1a\n') and head[12:16]==b'IHDR':return int.from_bytes(head[16:20],'big')
+        if not head.startswith(b'\xff\xd8'):return None
+        f.seek(2)
+        while True:
+            marker=f.read(4)
+            if len(marker)<4 or marker[0]!=0xff:return None
+            size=int.from_bytes(marker[2:],'big')
+            if marker[1] in {0xc0,0xc1,0xc2}:
+                frame=f.read(5);return int.from_bytes(frame[3:],'big') if len(frame)==5 else None
+            f.seek(size-2,1)
+
+
+def report_errors(h,s,report,criteria):
+    """What a bounded review adds to the shared checks; E2E and integration are optional there."""
+    errors=[]
+    if isinstance(report.get('findings'),list):
+        if any(severity(v) is None for v in report['findings']):errors.append('Cada hallazgo del carril rápido declara severity: alta, media o baja.')
+        if report.get('status')=='fail' and not report['findings']:errors.append('Un fail del carril rápido necesita al menos un hallazgo.')
+    if report.get('status')!='pass':return errors
+    reported={v.get('id') for v in report['criteria'] if isinstance(v,dict)} if isinstance(report.get('criteria'),list) else set()
+    missing=[v for v in criteria if v not in reported]
+    if missing:errors.append('Faltan criterios en el reporte: '+', '.join(missing)+'.')
+    captures=report.get('captures') if isinstance(report.get('captures'),dict) else {}
+    folder=h.jobdir(s['id'])/'artifacts';listed=report.get('artifacts') if isinstance(report.get('artifacts'),list) else []
+    for field,fits,wanted in (('desktop',lambda v:v>=DESKTOP,f'escritorio ({DESKTOP} px de ancho o más)'),
+                              ('phone',lambda v:v<=PHONE,f'teléfono ({PHONE} px de ancho o menos; por ejemplo, browser_resize a 390x844)')):
+        names=captures.get(field) if isinstance(captures.get(field),list) else [];found=False
+        for name in names:
+            path=folder/name if isinstance(name,str) else folder
+            if name not in listed or not path.is_file():errors.append(f'La captura {name} debe existir y aparecer en artifacts.');continue
+            if path.stat().st_mtime<s.get('qaStartedAt',0)-1:errors.append(f'La captura {name} es anterior a esta revisión: vuelve a tomarla.');continue
+            size=width(path);found=found or bool(size and fits(size))
+        if not found:errors.append(f'Falta en captures.{field} una captura PNG o JPEG de {wanted}.')
+    for field in ('integration','e2e'):
+        if field in report and not report[field]:errors.append(f'{field} es opcional en el carril rápido: complétalo o quítalo.')
+    return errors
+
+
 def reasons(s,field='text'):
     lane=s.get('lane')
     if lane is None:return ['Trabajo anterior al carril rápido.']
-    if lane['name']=='pending':return ['Se decide en verify, con el cambio real; mientras tanto valen las reglas del carril completo.']
     if lane['name']=='full':return [v[field] for v in lane['reasons']]
+    if lane['name']=='pending':
+        return ['Se decide en verify, con el cambio real; mientras tanto valen las reglas del carril completo.' if 'at' not in lane else
+                'El cambio no toca archivos de producto.']
     return [f'Solo cambia la interfaz: {many(lane["lines"],"línea")} de producto en {many(lane["files"],"archivo")} (máximo {lane["limit"]}), sin migraciones ni zonas sensibles.']
 
 
-def brief(s):
+def brief(s,files=False):
     lane=s.get('lane') or {'name':'full'}
     return {'name':lane['name'],'label':LABELS[lane['name']],'reasons':reasons(s),
-            **{k:lane[k] for k in ('lines','files','limit','failedRounds','changedFiles','fileCount') if k in lane}}
+            **{k:lane[k] for k in ('lines','files','limit','failedRounds')+(('changedFiles','fileCount') if files else ()) if k in lane}}
+
+
+def told(h,s,field):
+    """Lane, reasons and what was not repeated; the base identifies exactly what was already there."""
+    skipped=h.verification_module().not_repeated(s)
+    names=', '.join(v['id']+' ('+', '.join(base[:12] for base in v['bases'].values())+')' for v in skipped)
+    return ' '.join(['Carril '+('rápido' if fast(s) else 'completo')+'.',*reasons(s,field)]),(
+        'Comprobaciones que no se repitieron, porque sus archivos son iguales a los de la base: '+names+'.' if skipped else None)
+
+
+def summary(h,s):
+    """What the user reads before approving; the coordinator shows it as it is."""
+    text,skipped=told(h,s,'text');lane=s.get('lane') or {};rows=[text]
+    files=[shown(repo,path) for repo,paths in lane.get('changedFiles',{}).items() for path in paths][:20]
+    if files:rows+=[f'Archivos cambiados ({lane["fileCount"]}):',*('- '+v for v in files)]
+    if lane.get('fileCount',0)>len(files):rows.append(f'- y {lane["fileCount"]-len(files)} más')
+    return '\n'.join(rows+[skipped] if skipped else rows)
+
+
+def published(h,s):
+    """The same for a PR, which can be public: no paths of other repositories nor anyone's words."""
+    return '\n\n'.join(v for v in told(h,s,'public') if v)

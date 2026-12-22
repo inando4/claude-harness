@@ -81,7 +81,7 @@ def summarize(h, s, transcript=None):
     for i,row in enumerate(events):
         next_at=events[i+1]['at'] if i+1<len(events) else end
         durations[row['stage']]+=max(0,min(end,next_at)-max(start if start is not None else row['at'],row['at']))
-    result={'job':s['id'],'stage':s['stage'],'lane':{k:v for k,v in h.runtime_module('lane').brief(s).items() if k!='changedFiles'},'partial':s['stage'] not in h.DONE,'attempts':attempts,
+    result={'job':s['id'],'stage':s['stage'],'lane':h.runtime_module('lane').brief(s),'partial':s['stage'] not in h.DONE,'attempts':attempts,
             'stageWallSeconds':{k:round(v,1) for k,v in durations.items()},
             'elapsedWallSeconds':round(sum(durations.values()),1),
             'humanReviewWallSeconds':round(durations['awaiting_human_approval'],1),

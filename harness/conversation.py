@@ -50,6 +50,8 @@ def request(h, s, sid=None):
         h.save(s, 'chat_review_requested')
     return {'job': s['id'], 'version': s['approvedCandidate'], 'url': s.get('url'),
             'reply': 'APROBAR ' + s['reviewRequest']['token'],
+            'lane': h.runtime_module('lane').brief(s), 'notRepeatedChecks': h.verification_module().not_repeated(s),
+            'summary': h.runtime_module('lane').summary(h, s),
             'scope': 'Documentación, PR, espera de CI y de tu merge, y limpieza posterior del trabajo; no fusiona los PR.'}
 
 

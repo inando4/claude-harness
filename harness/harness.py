@@ -1077,14 +1077,25 @@ def qa_start(s):
     s.pop('reviewRequest', None)
     s.pop('userConsent', None)
     s['qaVersion'] = version(s)
+    s['qaStartedAt'] = time.time()
     runtime_module('qa_context').capture(CoreContext(), s)
     s['stage'] = 'qa'
     save(s, 'qa_started')
     print('Versión de QA:', s['qaVersion'])
+    print('Carril:', 'rápido' if runtime_module('lane').fast(s) else 'completo')
 
 
 def release_browser(s):
     runtime_module('browser_mcp').ensure_released(CoreContext(),s)
+
+
+def criteria_ids(s):
+    text = '\n'.join(safe_path(repository_root(s), p).read_text() for p in spec_paths(s))
+    return list(dict.fromkeys(re.findall(r'^-\s+(AC-[0-9]+):', text, re.M)))
+
+
+def report_example(s):
+    return 'harness/qa-report-fast.example.json' if runtime_module('lane').fast(s) else 'harness/qa-report.example.json'
 
 
 def report_errors(report, s):
@@ -1096,15 +1107,17 @@ def report_errors(report, s):
     check(bool(s.get('qaVersion')) and report.get('version') == s.get('qaVersion'), 'Reporte de otra versión; usa qaVersion tras qa-start.')
     check(isinstance(report.get('status'), str) and report.get('status') in {'pass', 'fail', 'blocked'}, 'status debe ser pass, fail o blocked (no passed).')
     check(isinstance(report.get('findings'), list), 'findings debe ser una lista de hallazgos pendientes.')
+    bounded = runtime_module('lane').fast(s)
+    if bounded: errors += runtime_module('lane').report_errors(CoreContext(), s, report, criteria_ids(s))
     if report.get('status') != 'pass': return errors
     check(report.get('findings') == [], 'No puede pasar QA con hallazgos pendientes.')
     check(report.get('browser') == 'chrome' and report.get('headed') is True, 'QA requiere Google Chrome visible.')
     criteria = report.get('criteria', [])
     check(isinstance(criteria, list) and bool(criteria) and all(isinstance(c, dict) and c.get('status') == 'pass' and c.get('evidence') for c in criteria),
           'Cada criterio requiere status pass y evidencia.')
-    check((not has_database() or report.get('migrationVerified') is True) and report.get('visualInspection') is True,
+    check((bounded or not has_database() or report.get('migrationVerified') is True) and report.get('visualInspection') is True,
           'Falta validación de migraciones o inspección visual.')
-    check(bool(report.get('integration')) and bool(report.get('e2e')), 'Falta evidencia de integración/E2E.')
+    check(bounded or bool(report.get('integration')) and bool(report.get('e2e')), 'Falta evidencia de integración/E2E.')
     evidence = report.get('artifacts', [])
     check(isinstance(evidence, list) and bool(evidence) and all(isinstance(v, str) for v in evidence), 'artifacts debe listar rutas de evidencia.')
     if not isinstance(evidence, list): evidence = []
@@ -1113,10 +1126,11 @@ def report_errors(report, s):
     check(exploration.get('tool') == 'playwright-mcp' and bool(exploration.get('scenarios')) and bool(exploration.get('evidence')), 'Falta exploración con Playwright MCP.')
     repeatable = report.get('repeatableE2E', {})
     if not isinstance(repeatable, dict): repeatable = {}
-    check(repeatable.get('framework') == 'playwright' and bool(repeatable.get('runner')) and bool(repeatable.get('command')) and bool(repeatable.get('testFiles')) and
+    omitted = bounded and 'repeatableE2E' not in report
+    check(omitted or repeatable.get('framework') == 'playwright' and bool(repeatable.get('runner')) and bool(repeatable.get('command')) and bool(repeatable.get('testFiles')) and
           type(repeatable.get('exitCode')) is int and repeatable['exitCode'] == 0 and type(repeatable.get('passed')) is int and repeatable['passed'] > 0 and bool(repeatable.get('report')),
-          'Faltan tests E2E repetibles de Playwright ejecutados con éxito.')
-    check(isinstance(exploration.get('evidence'), list) and all(name in evidence for name in exploration['evidence']) and repeatable.get('report') in evidence,
+          'Faltan tests E2E repetibles de Playwright ejecutados con éxito.' + (' En el carril rápido son opcionales: quita repeatableE2E si no los ejecutaste.' if bounded else ''))
+    check(isinstance(exploration.get('evidence'), list) and all(name in evidence for name in exploration['evidence']) and (omitted or repeatable.get('report') in evidence),
           'Las evidencias MCP y el informe CLI deben aparecer en artifacts.')
     for name in evidence:
         if not isinstance(name, str): continue
@@ -1132,17 +1146,14 @@ def validate_report(report, s):
 
 def qa_template(s):
     require(s['stage'] == 'qa' and s.get('qaVersion'), 'Ejecuta qa-start antes de preparar el reporte.')
-    path = jobdir(s['id']) / 'artifacts' / ('qa-report-' + s['qaVersion'] + '.json')
+    # Another name per lane: escalating during a review must not keep the short form.
+    path = jobdir(s['id']) / 'artifacts' / ('qa-report-' + s['qaVersion'] + ('-rapido' if runtime_module('lane').fast(s) else '') + '.json')
     if not path.exists():
-        report = json.loads((ROOT / 'harness/qa-report.example.json').read_text())
+        report = json.loads((ROOT / report_example(s)).read_text())
         report['version'] = s['qaVersion']
         report['job'] = s['id']
-        ids = []
-        for relative in s.get('specs', []):
-            actual=s.get('specStatusInputs',{}).get(relative,{}).get('stagedPath',relative)
-            text = safe_path(repository_root(s), actual).read_text()
-            ids.extend(re.findall(r'^-\s+(AC-[0-9]+):', text, re.M))
-        if ids: report['criteria'] = [{'id': v, 'status': 'pending', 'evidence': ''} for v in dict.fromkeys(ids)]
+        ids = criteria_ids(s)
+        if ids: report['criteria'] = [{'id': v, 'status': 'pending', 'evidence': ''} for v in ids]
         skipped = verification_module().not_repeated(s)
         if skipped: report['notRepeatedChecks'] = skipped
         atomic(path, report)
@@ -1153,7 +1164,7 @@ def brief(s):
     cfg=config()
     value={k:s.get(k) for k in ('id','stage','worktrees','worktree','specs','qaVersion','approvedCandidate','testAccount','ports','url','cycles')}
     value['specs']=spec_paths(s)
-    value['lane']=runtime_module('lane').brief(s)
+    value['lane']=runtime_module('lane').brief(s,files=True)
     value['execution']=runtime_module('execution').observed(s)
     value['synchronization']=runtime_module('synchronization').brief(s)
     value['cycleLimit']=s.get('maxCycles',cfg['maxCorrectionCycles'])
@@ -1174,7 +1185,7 @@ def brief(s):
     value['qaFindings']=[{k:v[k] for k in ('id','severity','criteria','title','files') if k in v}
                          for v in s.get('qa',{}).get('findings',[]) if isinstance(v,dict)]
     value['qaReport']=str(jobdir(s['id'])/'qa.json') if s.get('qa') else None
-    value['qaReportTemplate']='harness/qa-report.example.json'
+    value['qaReportTemplate']=report_example(s)
     value['artifacts']=str(jobdir(s['id'])/'artifacts')
     value['suites']={k:{f:v.get(f) for f in ('enabled','repo','cwd','testDir','runner','command','report')} for k in ('e2e','apiE2E') if isinstance((v:=cfg.get(k)),dict)}
     value['qaReferences']=setup_module().qa_references(CoreContext(),s)
@@ -1203,6 +1214,7 @@ def qa_result(s, path):
         s['productBaseline'] = job_fingerprint(s, product_only=True)
     else:
         if report['status']=='fail': s['cycles'] += 1
+        runtime_module('lane').judge(s, report)
         s['stage'] = ('paused' if s['cycles'] >= s.get('maxCycles', config()['maxCorrectionCycles'])
                       else 'blocked' if report['status'] == 'blocked' else 'implementing')
     atomic(jobdir(s['id']) / 'qa.json', report)
@@ -1220,6 +1232,7 @@ def approve(s, supplied_version, confirm=True):
     if s.get('publication'):publication_module().index_ready(CoreContext(),s)
     if confirm:
         require(sys.stdin.isatty(), 'La aprobación se ejecuta por el usuario en una terminal interactiva.')
+        print(runtime_module('lane').summary(CoreContext(), s))
         if s.get('publication'):
             print('Después de documentación: publicar PR, esperar CI satisfactorio y que fusiones todos los PR, y después retirar previews, clon, worktrees y ramas locales del trabajo.')
         require(input(f'Escribe APROBAR {s["id"]} para aprobar esta versión: ') == 'APROBAR ' + s['id'], 'No aprobado.')
@@ -1578,7 +1591,7 @@ def main():
     p.add_argument('--schema')
     p.add_argument('--safe-snapshot', action='store_true')
     p.add_argument('--test-account', help='Identificador de cuenta sintética; nunca contraseña.')
-    for name in ('show', 'brief', 'review', 'accept-review', 'recover', 'accept-recovery', 'metrics', 'qa-template', 'qa-checkpoint', 'qa-check', 'verify', 'recheck', 'graph', 'qa-start', 'qa-result', 'approve', 'review-correction', 'accept-correction', 'approve-correction', 'finish', 'feedback', 'launch', 'cancel', 'stop', 'reset-db', 'cleanup', 'extend', 'decision', 'repair-flyway-network', 'finalize', 'resume-runtime', 'sync'):
+    for name in ('show', 'brief', 'review', 'accept-review', 'recover', 'accept-recovery', 'metrics', 'qa-template', 'qa-checkpoint', 'qa-check', 'verify', 'recheck', 'graph', 'qa-start', 'qa-result', 'approve', 'review-correction', 'accept-correction', 'approve-correction', 'finish', 'feedback', 'launch', 'cancel', 'stop', 'reset-db', 'cleanup', 'extend', 'decision', 'repair-flyway-network', 'finalize', 'resume-runtime', 'sync', 'lane'):
         p = sub.add_parser(name)
         p.add_argument('job')
         if name in {'review', 'recover', 'accept-recovery'}: p.add_argument('--session-id', required=True)
@@ -1590,6 +1603,9 @@ def main():
         if name == 'approve': p.add_argument('--version', required=True)
         if name == 'feedback': p.add_argument('message')
         if name == 'decision': p.add_argument('text')
+        if name == 'lane':
+            p.add_argument('target', metavar='full', help='Solo se puede pasar al carril completo.')
+            p.add_argument('motive', metavar='motivo')
         if name == 'launch': p.add_argument('--background', action='store_true')
         if name == 'extend': p.add_argument('--cycles', type=int, required=True)
     a = parser.parse_args()
@@ -1666,6 +1682,9 @@ def main():
             print(json.dumps({'job': s['id'], 'stage': s['stage'], 'publication': pull_requests(s)}, ensure_ascii=False))
         elif a.command == 'feedback': feedback(s, a.message)
         elif a.command == 'decision': decision(s, a.text)
+        elif a.command == 'lane':
+            runtime_module('lane').escalate(CoreContext(), s, a.target, a.motive)
+            print(json.dumps({'job': s['id'], 'stage': s['stage'], 'lane': runtime_module('lane').brief(s)}, indent=2, ensure_ascii=False))
         elif a.command == 'reset-db': reset_db(s)
         elif a.command == 'resume-runtime': resume_runtime(s)
         elif a.command == 'sync':
