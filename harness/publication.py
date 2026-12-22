@@ -10,6 +10,7 @@ import tempfile
 
 SHARED = ('.gitignore', 'CLAUDE.md', 'CLAUDE.MD', 'AGENTS.md')
 INTERNAL = ('harness/', '.harness/', '.worktrees/', '.claude/skills/harness/', 'graphify-out/')
+PRIVATE_KEY = re.compile(rb'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----')
 LOCAL = ('.harness-parent.json', 'docs/harness-claude-spec.md', 'docs/harness-publication-plan.md', 'docs/harness-optimization-plan.md')
 
 
@@ -133,12 +134,17 @@ def normalized(h,tree,name,overlays):
         return merged.stdout or (None if original is None else b'')
 
 
-def assert_history(h,tree,base,disposable=()):
-    h.require(git(h,tree,'merge-base','--is-ancestor',base,'HEAD',check=False).returncode==0,'La rama ya no desciende de su base.')
-    for commit in out(h,tree,'rev-list',base+'..HEAD').splitlines():
+def assert_history(h,tree,base,disposable=(),head='HEAD'):
+    h.require(git(h,tree,'merge-base','--is-ancestor',base,head,check=False).returncode==0,'La rama ya no desciende de su base.')
+    for commit in out(h,tree,'rev-list',base+'..'+head).splitlines():
         paths=out(h,tree,'diff-tree','--root','-m','--no-commit-id','--name-only','-r',commit).splitlines()
-        h.require(not any(forbidden(p) or any(p==v or p.startswith(v+'/') for v in disposable) for p in paths),
-                  'Historial nuevo contiene archivos internos/sensibles; no se publicará.')
+        found=sorted({p for p in paths if forbidden(p) or any(p==v or p.startswith(v+'/') for v in disposable)})
+        h.require(not found,'Historial nuevo contiene archivos internos/sensibles ('+commit[:12]+': '+', '.join(found[:5])+'); no se publicará.')
+
+
+def remote_head(h,item,policy):
+    row=out(h,item['source'],'ls-remote',policy['remote'],'refs/heads/'+item['branch'])
+    return row.split()[0] if row else None
 
 
 def inventory(h,tree):
@@ -152,6 +158,30 @@ def inventory(h,tree):
         elif p.is_file():result[name]=['file',h.sha(p),p.stat().st_mode&0o777]
         else:result[name]=['deleted']
     return result
+
+
+def as_frozen(h,tree,item,path):
+    """Whether a path would publish exactly what the frozen selection already holds."""
+    entry=git(h,tree,'ls-tree',item['tree'],'--',path).stdout.decode().split()
+    p=tree/path
+    if p.is_symlink():return False
+    try:data=normalized(h,tree,path,item['overlays'])
+    except h.Blocked:return False
+    if data is None or not entry:return data is None and not entry
+    mode='100755' if p.stat().st_mode&0o111 else '100644'
+    return entry[0]==mode and entry[2]==out(h,tree,'hash-object','--stdin',data=data)
+
+
+def drift(h,item):
+    """Paths edited after freezing the selection.
+
+    Restoring a file with Git may drop a local overlay or group permissions:
+    that is the published content again, not a pending change.
+    """
+    tree=Path(item['worktree']);current=inventory(h,tree);frozen=item.get('inventory') or {}
+    # After committing a deletion Git no longer enumerates that path in its index.
+    gone=['deleted'];names=sorted(p for p in current.keys()|frozen.keys() if current.get(p,gone)!=frozen.get(p,gone))
+    return [p for p in names if not (item.get('tree') and as_frozen(h,tree,item,p))]
 
 
 def index_ready(h,s):
@@ -248,6 +278,8 @@ def build_index(h,s,name,freeze=True):
             h.require((head.stdout if head.returncode==0 else None)==base,'Commit previo contiene cambios en un archivo con overlays: '+path)
     root=h.jobdir(s['id'])/'publication'/name;root.mkdir(parents=True,exist_ok=True,mode=0o700)
     index=root/'index';index.unlink(missing_ok=True)
+    # The job lock is held: a leftover lock belongs to an interrupted commit.
+    (root/'index.lock').unlink(missing_ok=True)
     env=dict(os.environ,GIT_INDEX_FILE=str(index),GRAPHIFY_SKIP_HOOK='1')
     git(h,tree,'read-tree','HEAD',env=env)
     # Hash only changed/new files, not every source file on every publication retry.
@@ -265,7 +297,7 @@ def build_index(h,s,name,freeze=True):
         if data is None:
             git(h,tree,'update-index','--force-remove','--',path,env=env)
         else:
-            h.require(not re.search(rb'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----',data),'Clave privada en archivo publicable: '+path)
+            h.require(not PRIVATE_KEY.search(data),'Clave privada en archivo publicable: '+path)
             oid=out(h,tree,'hash-object','-w','--stdin',data=data)
             mode='100755' if p.exists() and p.stat().st_mode&0o111 else '100644'
             git(h,tree,'update-index','--add','--cacheinfo',mode,oid,path,env=env)
@@ -294,16 +326,15 @@ def freeze(h,s):
     h.save(s,'publication_frozen')
 
 
-def unchanged(h,s):
+def unchanged(h,s,advice=None):
+    advice=advice or (('Repite review-correction' if h.pending_correction(s) else 'Registra feedback')+
+                      ' para incluir ese cambio, o deja esos archivos como estaban y ejecuta finalize '+s['id']+'.')
     for item in s['publication']['repos'].values():
         if item.get('worktreeRemoved'):continue
         tree=Path(item['worktree'])
         if not tree.exists() and item.get('removalStarted'):continue
-        current=inventory(h,tree)
-        # After committing a deletion Git no longer enumerates that path in its index.
-        for path,value in item.get('inventory',{}).items():
-            if value==['deleted'] and path not in current:current[path]=['deleted']
-        h.require(current==item.get('inventory'),'Cambió contenido desde publicación; conserva el trabajo y registra feedback.')
+        changed=drift(h,item)
+        h.require(not changed,'Cambió contenido desde publicación en '+str(tree)+': '+', '.join(changed[:5])+'. '+advice)
 
 
 def commit(h,s,name):
@@ -318,7 +349,7 @@ def commit(h,s,name):
                   out(h,tree,'rev-parse','HEAD^')==item['headBefore'],'Commit inesperado durante recuperación.')
     elif out(h,tree,'rev-parse','HEAD^{tree}')!=item['tree']:
         msg=h.jobdir(s['id'])/'publication'/name/'commit.txt'
-        msg.write_text('feat: '+s['id']+'\n')
+        msg.write_text(('fix: ' if h.pending_correction(s) else 'feat: ')+s['id']+'\n')
         git(h,tree,'commit','-F',str(msg),env=env)
         h.require(out(h,tree,'rev-parse','HEAD^{tree}')==item['tree'],'Un hook cambió el commit; no se publicará.')
     # Synchronize the normal index with HEAD before any check can stop; keep
@@ -335,10 +366,14 @@ def publish(h,s):
     h.require_job_config(s)
     pub=s['publication'];h.require(s.get('approval') and pub.get('handoff'),'Falta entrega autorizada a publicación.')
     h.require(pub['policy']==settings(h),'Cambió política de publicación.')
+    correction=h.runtime_module('correction') if h.pending_correction(s) else None
+    # Commits adopted from the PR need no push: they only finish reaching the worktree.
+    if correction and not correction.resume(h,s):return
     realign(h,s)
     unchanged(h,s)
     if h.runtime_module('synchronization').enabled(s):
-        states=[h.github_module().cleanup_pr(h,v,pub['policy']['repositories'][n]) for n,v in pub['repos'].items() if v.get('pr') and v.get('pushed')]
+        # Merging an own PR also moves its base: that is not a new base to integrate.
+        states=[h.github_module().position(h,v,pub['policy']['repositories'][n])[0] for n,v in pub['repos'].items() if v.get('pr')]
         if 'merged' not in states:h.runtime_module('synchronization').guard(h,s)
     github=h.github_module()
     # Validate every repository before the first remote mutation.
@@ -363,20 +398,21 @@ def publish(h,s):
         if not item['changed']:continue
         policy=pub['policy']['repositories'][name]
         if item.get('pr') and item.get('publishedCommit')==item['commit']:
-            github.cleanup_pr(h,item,policy)
+            # Nothing to push. If others added commits, the CI wait reports them, where review-correction can take them in.
+            github.position(h,item,policy)
             continue
-        tree=Path(item['worktree']);ref='refs/heads/'+item['branch']
-        remote=out(h,tree,'ls-remote',policy['remote'],ref)
-        if remote:
-            oid=remote.split()[0]
-            h.require(oid==item['commit'] or oid==item.get('publishedCommit'),
-                      'La rama remota contiene otro trabajo; no se sobrescribe.')
-        if not remote or remote.split()[0]!=item['commit']:
-            git(h,tree,'push','--set-upstream',policy['remote'],item['commit']+':'+ref)
-        h.require(out(h,tree,'ls-remote',policy['remote'],ref).split()[0]==item['commit'],'No se confirmó respaldo remoto.')
+        # A closed or merged PR takes no more commits; asked again because commit hooks can be slow.
+        if not correction or correction.accepts(h,s,name):
+            oid=remote_head(h,item,policy)
+            h.require(oid in {None,item['commit'],item.get('publishedCommit')},'La rama remota contiene otro trabajo; no se sobrescribe.'+
+                      (' Lleva esos commits a otra rama y deja la del PR en '+item['publishedCommit'][:12]+' antes de retomar.' if item.get('publishedCommit') else ''))
+            if oid!=item['commit']:
+                git(h,item['worktree'],'push','--set-upstream',policy['remote'],item['commit']+':refs/heads/'+item['branch'])
+            h.require(remote_head(h,item,policy)==item['commit'],'No se confirmó respaldo remoto.')
         item['pushed']=True;item['publishedCommit']=item['commit'];h.save(s,'publication_pushed_'+name)
         item['pr']=github.ensure_pr(h,s,name)
         h.save(s,'publication_pr_'+name)
+    if correction:correction.settle(h,s)
     pub['phase']='awaiting_ci';s['stage']='awaiting_ci'
     s.pop('blockedPhase',None);s.pop('finalizationError',None)
     h.save(s,'publication_all_prs_created')

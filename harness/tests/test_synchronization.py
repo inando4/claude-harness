@@ -119,11 +119,18 @@ class SynchronizationTests(unittest.TestCase):
         peer=json.loads(json.dumps(self.s));peer['id']='peer';peer['stage']='awaiting_merge'
         for n,item in peer['publication']['repos'].items():item.update(changed=True,pr={'number':1})
         h.save(peer,'fixture');self.advance('back','src/main/remote.txt','remote')
-        with patch.object(self.fx.fake,'cleanup_pr',side_effect=['merged','open']):
+        with patch.object(self.fx.fake,'position',side_effect=[('merged','peer'),('open','peer')]):
             with self.assertRaisesRegex(h.InfrastructureBlocked,'fusión completa'):self.mod.sync(self.ctx,self.s)
         self.assertFalse(self.s['synchronization'].get('transaction'))
-        with patch.object(self.fx.fake,'cleanup_pr',return_value='merged'):self.mod.sync(self.ctx,self.s)
+        with patch.object(self.fx.fake,'position',return_value=('merged','peer')):self.mod.sync(self.ctx,self.s)
         self.assertEqual((self.fx.back/'src/main/remote.txt').read_text(),'remote')
+
+    def test_commits_awaiting_a_decision_in_a_peer_pr_do_not_block_this_job(self):
+        peer=json.loads(json.dumps(self.s));peer['id']='peer';peer['stage']='blocked'
+        for item in peer['publication']['repos'].values():item.update(changed=True,pr={'number':1},publishedCommit='published')
+        h.save(peer,'fixture');self.advance('back','src/main/remote.txt','remote')
+        with patch.object(self.fx.fake,'position',return_value=('open','pushed-by-someone-else')):
+            self.assertEqual(self.mod.sync(self.ctx,self.s)['status'],'integrated')
 
     def test_explicit_dependency_waits_without_polling(self):
         peer=json.loads(json.dumps(self.s));peer['id']='peer';h.save(peer,'fixture')
@@ -134,7 +141,7 @@ class SynchronizationTests(unittest.TestCase):
         peer=json.loads(json.dumps(self.s));peer['id']='peer';peer['stage']='awaiting_merge'
         for item in peer['publication']['repos'].values():item.update(changed=True,pr={'number':1})
         h.save(peer,'fixture')
-        with patch.object(self.fx.fake,'cleanup_pr',side_effect=['merged','open']):
+        with patch.object(self.fx.fake,'position',side_effect=[('merged','peer'),('open','peer')]):
             with self.assertRaisesRegex(h.InfrastructureBlocked,'fusión completa'):self.mod.sync(self.ctx,self.s)
         self.assertEqual(self.s['cycles'],0)
 
@@ -205,6 +212,26 @@ class SynchronizationTests(unittest.TestCase):
         self.fx.git(self.fx.back,'merge-base','--is-ancestor',item['validatedBase'],item['commit'])
         content=self.fx.git(self.fx.back,'show',item['commit']+':.gitignore')
         self.assertIn('remote-output/',content);self.assertNotIn('.harness-parent.json',content)
+
+    def publish_open_prs(self):
+        self.s.update(stage='documenting',approval={'version':'approved'},productBaseline=h.job_fingerprint(self.s,True))
+        self.fx.pub.freeze(self.ctx,self.s);self.fx.publish()
+        self.fx.fake.pr_states={str(self.fx.root):'open',str(self.fx.front):'open'}
+        self.s['stage']='awaiting_merge';self.s['publication']['phase']='awaiting_merge'
+
+    def test_feedback_after_publication_can_integrate_a_new_base(self):
+        self.publish_open_prs();h.feedback(self.s,'Synthetic correction')
+        self.advance('front','remote.txt','another merged PR')
+        self.assertEqual(self.mod.sync(self.ctx,self.s)['status'],'integrated')
+        self.assertEqual((self.fx.web/'remote.txt').read_text(),'another merged PR')
+
+    def test_second_integration_after_publication_keeps_the_pr_identity(self):
+        self.publish_open_prs()
+        for number in (1,2):
+            self.advance('front',f'remote{number}.txt','another merged PR')
+            self.assertEqual(self.mod.sync(self.ctx,self.s)['status'],'integrated')
+        self.advance('front','remote3.txt','own merge');self.fx.fake.pr_states[str(self.fx.front)]='merged'
+        with self.assertRaisesRegex(h.Blocked,'ya se fusionó'):self.mod.sync(self.ctx,self.s)
 
     def test_exact_temporary_write_is_resumed_after_interruption(self):
         self.advance('back','src/main/remote.txt','remote')

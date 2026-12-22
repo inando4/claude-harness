@@ -9,7 +9,7 @@ h=fixture.h
 
 
 class FakeGithub:
-    def __init__(self):self.prs={};self.calls=0;self.ci_state='passed';self.error_repo=None;self.pr_states={}
+    def __init__(self):self.prs={};self.calls=0;self.ci_state='passed';self.error_repo=None;self.pr_states={};self.red={};self.merged_heads={}
     def preflight(self,h,tree,policy):return {'repository':tree.name+'/repo','remoteUrl':h.run(['git','remote','get-url','origin'],cwd=tree),'base':'main'}
     def ensure_pr(self,h,s,name):
         if name==self.error_repo:raise h.Blocked('GitHub unavailable')
@@ -18,12 +18,16 @@ class FakeGithub:
         self.prs[name]={'number':self.prs.get(name,{}).get('number',len(self.prs)+1),'url':'https://example.invalid/'+name,'sha':item['commit']}
         return {k:self.prs[name][k] for k in ['number','url']}
     def ci(self,h,item,policy):return {'status':self.ci_state,'commit':item['commit'],'details':[]}
-    def cleanup_pr(self,h,item,policy):
-        remote=h.publication_module().out(h,item['source'],'ls-remote',policy['remote'],'refs/heads/'+item['branch'])
-        h.require(remote and remote.split()[0]==item['commit'],'remote changed')
+    def position(self,h,item,policy):
+        # An open PR follows its branch; once merged it keeps the commit that was merged.
         state=self.pr_states.get(item['source'],'merged')
         h.require(state!='closed','PR cerrado sin fusionar')
+        return state,self.merged_heads.get(item['source']) or h.publication_module().remote_head(h,item,policy)
+    def cleanup_pr(self,h,item,policy):
+        state,head=self.position(h,item,policy)
+        h.require(head and head==item['commit'],'remote changed')
         return state
+    def optional_checks(self,h,item,policy):return self.red.get(item['source'],[])
     def api(self,h,endpoint):
         name=endpoint.split('/')[1]
         return {'state':'open','head':{'sha':self.prs[name]['sha']}}
@@ -33,7 +37,7 @@ class PublicationTests(unittest.TestCase):
     def setUp(self):
         self.fixture=fixture.PortabilityTests();self.fixture.setUp()
         self.root=self.fixture.root;self.s=self.fixture.s
-        for name in ['publication','github','finalization']:
+        for name in ['publication','github','finalization','correction']:
             shutil.copy2(Path(fixture.existing.MODULE).parent/(name+'.py'),self.root/'harness'/(name+'.py'))
         self.pub=h.publication_module();self.clean=h.finalization_module()
         self.fake=FakeGithub();self.patch=patch.object(h,'github_module',return_value=self.fake);self.patch.start()

@@ -128,7 +128,8 @@ def cleanup(h,s):
     pub=s['publication'];mod=h.publication_module()
     h.require(s.get('approval') and pub.get('handoff') and pub['phase']=='cleaning','Limpieza sin aprobación/CI.')
     # Validate ALL repositories before destroying anything, also after interruptions.
-    mod.unchanged(h,s)
+    mod.unchanged(h,s,'El PR ya se fusionó sin esos cambios: guárdalos aparte si los necesitas para otro trabajo, '
+                  'deja esos archivos como se publicaron y ejecuta finalize '+s['id']+'.')
     for name,item in pub['repos'].items():
         if item['changed']:
             h.require(item.get('ci',{}).get('status')=='passed','CI pendiente.')
@@ -195,7 +196,7 @@ def guard_unmerged(h, s):
     return True
 
 
-def _tick(h,s):
+def authorized(h,s):
     h.require_job_config(s)
     pub=s['publication']
     h.require(pub.get('executor')==h.controller_version(),
@@ -203,6 +204,25 @@ def _tick(h,s):
               'no cambies hashes ni repitas verify/QA para resolverlo. Las actualizaciones requieren cerrar los trabajos activos.')
     h.require(s.get('approval') and pub.get('handoff'),'La aprobación/entrega fue retirada.')
     h.require(pub['policy']==h.publication_module().settings(h),'Cambió la política del cierre.')
+
+
+def note_optional_checks(h,s,name):
+    """Record red checks that nobody requires, only when they change. They never stop the closure.
+
+    An external analysis often finishes after the workflow, so this also runs while waiting for the merge.
+    """
+    item=s['publication']['repos'][name];commit=item.get('commit');prior=item.get('optionalChecks') or {}
+    if not item.get('changed') or item.get('prState')=='merged' or (item.get('ci') or {}).get('commit')!=commit:return
+    try:failed=h.github_module().optional_checks(h,item,s['publication']['policy']['repositories'][name])
+    except (h.Blocked,OSError,ValueError,KeyError,TypeError,subprocess.TimeoutExpired):return
+    if failed==(prior.get('failed',[]) if prior.get('commit')==commit else []):return
+    item['optionalChecks']={'commit':commit,'failed':failed,'at':time.time()}
+    h.save(s,'optional_checks_changed_'+name)
+
+
+def _tick(h,s):
+    authorized(h,s)
+    pub=s['publication']
     s.pop('blockedPhase',None)
     s.pop('finalizationError',None)
     merge_ready=False
@@ -211,6 +231,7 @@ def _tick(h,s):
     if pub['phase']=='awaiting_merge':
         # Human review has no CI timeout and does not rerun checks or agents.
         if not merged(h,s):
+            for name in pub['repos']:note_optional_checks(h,s,name)
             if not any(v.get('prState')=='merged' for v in pub['repos'].values()):guard_unmerged(h,s)
             return False
         merge_ready=True
@@ -225,7 +246,9 @@ def _tick(h,s):
             if not item['changed']:continue
             item['ci']=h.github_module().ci(h,item,pub['policy']['repositories'][name])
             pub['lastPollAt']=time.time();h.save(s,'ci_observed_'+name)
-            h.require(item['ci']['status']!='failed','CI falló: '+name+'. Se conserva el entorno.')
+            if not merge_ready:note_optional_checks(h,s,name)
+            h.require(item['ci']['status']!='failed','CI falló: '+name+'. Se conserva el entorno. Con el PR abierto se corrige ahí mismo con review-correction; '
+                      'si basta con repetir el CI, relánzalo en GitHub y ejecuta finalize.')
             pending |= item['ci']['status']!='passed'
         if pending:
             pub['phase']='awaiting_ci'
@@ -250,6 +273,10 @@ def merged(h,s):
     return not pending
 
 
+def revisions(s):
+    return {name:item.get('publishedCommit') for name,item in s['publication']['repos'].items()}
+
+
 def worker(h,job):
     with h.lock('finalize-'+job,blocking=False):
         with h.lock('job-'+job):
@@ -257,6 +284,7 @@ def worker(h,job):
             if s['stage'] not in {'publishing','awaiting_ci','awaiting_merge','cleaning','blocked'}:return
             s['publication']['worker']={'pid':os.getpid(),'start':h.process_identity(os.getpid())}
             h.save(s,'finalization_worker_started')
+            published=revisions(s)
         deadline=time.monotonic()+h.config().get('publication',{}).get('timeoutSeconds',3600)
         while True:
             with h.lock('job-'+job):
@@ -265,7 +293,9 @@ def worker(h,job):
                         s['stage'] not in {'publishing','awaiting_ci','awaiting_merge','cleaning','blocked'}):return
                 try:
                     if tick(h,s):return
-                    if s['publication']['phase']=='awaiting_merge':
+                    # A correction confirmed meanwhile starts its own CI wait.
+                    if s['publication']['phase']=='awaiting_merge' or revisions(s)!=published:
+                        published=revisions(s)
                         deadline=time.monotonic()+h.config().get('publication',{}).get('timeoutSeconds',3600)
                     else:
                         h.require(time.monotonic()<deadline,'Tiempo de espera CI agotado; finalize permite retomarlo.')

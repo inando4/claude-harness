@@ -71,7 +71,8 @@ def validate_pr(h,item,policy,pr):
     h.require(pr.get('head',{}).get('sha')==item['commit'],
               'El head del PR cambió después de publicar: esperado '+item['commit']+
               ', actual '+str(pr.get('head',{}).get('sha'))+
-              '. No es el SHA del squash/merge. Se conserva el trabajo; revisa los commits posteriores.')
+              '. No es el SHA del squash/merge. Se conserva el trabajo; con el PR abierto, '+
+              'review-correction muestra los commits posteriores para que el usuario decida si se aceptan.')
     h.require(pr.get('number')==item['pr']['number'] and
               pr.get('head',{}).get('sha')==item['commit'] and
               pr.get('base',{}).get('ref')==policy['base'] and
@@ -102,6 +103,13 @@ def cleanup_pr(h,item,policy):
     return state
 
 
+def position(h,item,policy):
+    """State of the published PR and the commit it holds now, whoever pushed it."""
+    pr=api(h,f'repos/{item["github"]["repository"]}/pulls/{item["pr"]["number"]}')
+    head=pr.get('head',{}).get('sha');h.require(head,'GitHub no informó el commit del PR.')
+    return validate_pr(h,dict(item,commit=head),policy,pr),head
+
+
 def run_belongs_to_pr(run,pr,item,workflow):
     """GitHub drops pull_requests associations after merge; retain exact-run proof."""
     if run.get('head_sha')!=item['commit']:return False
@@ -127,7 +135,7 @@ def ensure_pr(h,s,name):
     item=s['publication']['repos'][name];target=item['github'];repo=target['repository']
     owner=repo.split('/')[0]
     endpoint='repos/'+repo+'/pulls?state=all&head='+quote(owner+':'+item['branch'],safe='')+'&base='+quote(target['base'],safe='')
-    candidates=pages(h,endpoint,None)
+    candidates=pages(h,endpoint,None);reused=bool(candidates)
     h.require(len(candidates)<=1,'Varios PR para la rama; requiere revisión.')
     if not candidates:
         directory=h.jobdir(s['id'])/'publication'/name
@@ -150,6 +158,10 @@ def ensure_pr(h,s,name):
         candidates=pages(h,endpoint,None)
     h.require(len(candidates)==1,'No se pudo confirmar el PR creado.')
     pr=api(h,f'repos/{repo}/pulls/{candidates[0]["number"]}')
+    for _ in range(5):
+        # GitHub can serve the previous head for a few seconds after pushing to an existing PR.
+        if not reused or pr.get('head',{}).get('sha')==item['commit']:break
+        time.sleep(2);pr=api(h,f'repos/{repo}/pulls/{candidates[0]["number"]}')
     validate_pr(h,dict(item,pr={'number':pr['number']}),s['publication']['policy']['repositories'][name],pr)
     return {'number':pr['number'],'url':pr['html_url']}
 
@@ -196,3 +208,27 @@ def ci(h,item,policy):
             if result=='failed':state='failed'
             elif result=='pending' and state!='failed':state='pending'
     return {'status':state,'details':details,'commit':commit,'testedMergeSha':tested_merge}
+
+
+def optional_checks(h,item,policy):
+    """Red checks outside the CI gate (for example an external quality analysis), with their link."""
+    base=f'repos/{item["github"]["repository"]}/commits/{item["commit"]}/'
+    details=(item.get('ci') or {}).get('details',[])
+    required=set(policy.get('requiredChecks',[])) | {v['check'] for v in details if v.get('check')}
+    # Until a declared workflow passes, its jobs are already reported through that workflow.
+    counted={str(v.get('runId')) for v in details if v.get('workflow') and v.get('status')!='passed'}
+    latest={}
+    def observe(name,stamp,red,detail,url,identifier):
+        if name in latest and stamp<latest[name][0]:return
+        text=' '.join(str(detail or '').split())[:200];url=str(url or '')
+        latest[name]=(stamp,red,{'name':name[:120],'detail':text or None,'id':identifier,
+                                 'url':url if url.startswith('https://') else None})
+    for v in pages(h,base+'check-runs','check_runs'):
+        run=re.search(r'/actions/runs/(\d+)/',v.get('details_url') or v.get('html_url') or '')
+        if run and run[1] in counted:continue
+        observe(v['name'],v.get('completed_at') or v.get('started_at') or '',
+                v.get('status')=='completed' and v.get('conclusion') in {'failure','timed_out','action_required','startup_failure'},
+                (v.get('output') or {}).get('title'),v.get('details_url') or v.get('html_url'),v.get('id'))
+    for v in pages(h,base+'statuses',None):
+        observe(v['context'],v.get('updated_at') or '',v.get('state') in {'failure','error'},v.get('description'),v.get('target_url'),None)
+    return [row for name,(_,red,row) in sorted(latest.items()) if red and name not in required]

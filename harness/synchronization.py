@@ -57,6 +57,11 @@ def guard(h,s,observed=None):
         blocked(h,s,'Cambió la base remota desde la última integración.')
 
 
+def published(item):
+    """feedback and sync drop the frozen commit; the PR still holds the published one."""
+    return dict(item,commit=item.get('commit') or item.get('publishedCommit'))
+
+
 def dependencies(h,s,current):
     """A known cross-repository delivery cannot be imported halfway through merge."""
     requested=s['synchronization'].get('after')
@@ -74,7 +79,8 @@ def dependencies(h,s,current):
         same={n:v for n,v in rows.items() if n in s['publication']['repos'] and
               v.get('source')==s['publication']['repos'][n].get('source') and v.get('changed')}
         if not same:continue
-        states=[h.github_module().cleanup_pr(h,v,peer['publication']['policy']['repositories'][n]) for n,v in same.items()]
+        # Only whether each PR merged matters here; the peer job checks its own commits.
+        states=[h.github_module().position(h,v,peer['publication']['policy']['repositories'][n])[0] for n,v in same.items()]
         if ('merged' in states and any(v!='merged' for v in states)) or (peer['id']==requested and any(v!='merged' for v in states)):
             blocked(h,s,'Espera la fusión completa de '+peer['id']+' en sus repositorios.')
 
@@ -178,16 +184,16 @@ def prepare_shadow(h,s,name,row):
     row['result']=result;row['phase']='merged';row.pop('conflicts',None);h.save(s,'upstream_merged_'+name)
 
 
-def plan_apply(h,s,name,row):
-    pub=h.publication_module();item=s['publication']['repos'][name];tree=Path(item['worktree'])
-    h.require(pub.inventory(h,tree)==row['originalInventory'],'Cambió el worktree mientras se integraba; conserva ambos árboles y revisa antes de aplicar.')
-    names=set(pub.git(h,tree,'diff','--no-renames','--name-only','-z',row['checkpoint'],row['result']).stdout.decode().split('\0'))-{''}
+def planned_writes(h,item,before,after):
+    """Disk contents that move a worktree between two commits, preserving its local overlays."""
+    pub=h.publication_module();tree=Path(item['worktree'])
+    names=set(pub.git(h,tree,'diff','--no-renames','--name-only','-z',before,after).stdout.decode().split('\0'))-{''}
     names.update(item['overlays']);writes={};overlays={}
     for path in sorted(names):
         h.require(not pub.forbidden(path),'Integración contiene archivo interno/sensible: '+path)
         target=h.safe_path(tree,path);h.require(not (tree/path).is_symlink(),'Ruta enlazada: '+path)
-        content,mode=blob(h,tree,row['result'],path)
-        previous,_=blob(h,tree,row['checkpoint'],path)
+        content,mode=blob(h,tree,after,path)
+        previous,_=blob(h,tree,before,path)
         # Git records only the executable bit; do not normalize local group/other
         # permissions and invalidate otherwise equivalent product fingerprints.
         if target.is_file() and bool(target.stat().st_mode&0o111)==bool(mode&0o111):
@@ -196,17 +202,16 @@ def plan_apply(h,s,name,row):
             original=content;content=restore_overlay(h,tree,item['overlays'][path],original)
             overlays[path]={'base':base64.b64encode(original).decode() if original is not None else None,
                             'prepared':base64.b64encode(content).decode()}
-        elif previous is None:h.require(not target.exists(),'Archivo local no versionado colisiona con remoto: '+path)
+        elif previous is None:h.require(not target.exists() or (target.is_file() and target.read_bytes()==content),'Archivo local no versionado colisiona con remoto: '+path)
         writes[path]={'before':disk(target),'after':digest(content,mode),
                       'content':base64.b64encode(content).decode() if content is not None else None,'mode':mode}
-    row.update(writes=writes,overlays=overlays,phase='applying');h.save(s,'upstream_apply_planned_'+name)
+    return writes,overlays
 
 
-def apply(h,s,name,row):
-    pub=h.publication_module();item=s['publication']['repos'][name];tree=Path(item['worktree'])
-    head=pub.out(h,tree,'rev-parse','HEAD')
-    h.require(head in {row['head'],row['result']},'Cambió HEAD durante integración.')
-    for path,write in row['writes'].items():
+def write_files(h,s,item,writes):
+    """Resumable: each file must hold its recorded previous content or the final one."""
+    tree=Path(item['worktree'])
+    for path,write in writes.items():
         target=h.safe_path(tree,path);current=disk(target)
         h.require(current in (write['before'],write['after']),'Cambio concurrente al aplicar integración: '+path)
         if current==write['after']:continue
@@ -219,6 +224,20 @@ def apply(h,s,name,row):
                           'Archivo temporal de integración distinto; conserva y revisa: '+str(temp))
             else:temp.write_bytes(base64.b64decode(write['content']))
             temp.chmod(write['mode']);os.replace(temp,target)
+
+
+def plan_apply(h,s,name,row):
+    pub=h.publication_module();item=s['publication']['repos'][name];tree=Path(item['worktree'])
+    h.require(pub.inventory(h,tree)==row['originalInventory'],'Cambió el worktree mientras se integraba; conserva ambos árboles y revisa antes de aplicar.')
+    writes,overlays=planned_writes(h,item,row['checkpoint'],row['result'])
+    row.update(writes=writes,overlays=overlays,phase='applying');h.save(s,'upstream_apply_planned_'+name)
+
+
+def apply(h,s,name,row):
+    pub=h.publication_module();item=s['publication']['repos'][name];tree=Path(item['worktree'])
+    head=pub.out(h,tree,'rev-parse','HEAD')
+    h.require(head in {row['head'],row['result']},'Cambió HEAD durante integración.')
+    write_files(h,s,item,row['writes'])
     pub.git(h,tree,'update-ref','refs/heads/'+item['branch'],row['result'],head)
     pub.git(h,tree,'read-tree',row['result'])
     item['overlays'].update(row['overlays']);item['base']=row['target'];item['overlayHead']=row['result']
@@ -240,11 +259,13 @@ def sync(h,s,after=None):
             if s.get('blockedPhase')=='upstream':
                 s['stage']=record.pop('previousStage','implementing');s.pop('blockedPhase',None);record.pop('reason',None);h.save(s,'upstream_unchanged')
             return {'status':'current','bases':current}
+        h.close_corrections(s)
         # Once any own PR merged, remaining publication cannot safely be rewritten.
         for name,item in s['publication']['repos'].items():
             if item.get('pr'):
-                h.require(h.github_module().cleanup_pr(h,item,s['publication']['policy']['repositories'][name])!='merged',
-                          'Un PR de este trabajo ya se fusionó; requiere revisar la entrega parcial antes de integrar más cambios.')
+                h.require(h.github_module().cleanup_pr(h,published(item),s['publication']['policy']['repositories'][name])!='merged',
+                          'Un PR de este trabajo ya se fusionó; requiere revisar la entrega parcial antes de integrar más cambios. '
+                          'Si el trabajo ya volvió a implementación, lleva lo pendiente a otro trabajo y ciérralo con cancel.')
         begin(h,s,current)
     transaction=record['transaction']
     h.require(set(transaction['repos'])=={n for n in transaction['targets'] if record['bases'][n]!=transaction['targets'][n]},
