@@ -80,23 +80,29 @@ def repository_plan(h,s):
     return {name:{'source':str(h.ROOT),'base':s['base'],'branch':s['branch'],'created':True}}
 
 
+def overlays(h,tree,base):
+    """Shared files the controller adapted in a worktree, with the content they have at the base."""
+    result={}
+    for path in SHARED:
+        original=git(h,tree,'show',base+':'+path,check=False)
+        prepared=tree/path
+        current=prepared.read_bytes() if prepared.is_file() else None
+        content=original.stdout if original.returncode==0 else None
+        if content!=current:
+            result[path]={'base':base64.b64encode(content).decode() if content is not None else None,
+                          'prepared':base64.b64encode(current).decode() if current is not None else None}
+    return result
+
+
 def capture(h,s):
     """Called after controller overlays, before any product implementation."""
     if not settings(h).get('enabled'):return
     result={'version':1,'executor':h.controller_version(),'policy':settings(h),'repos':{},'phase':'prepared'}
     for name,item in repository_plan(h,s).items():
-        tree=h.repository_root(s,name);overlays={}
-        for path in SHARED:
-            original=git(h,tree,'show',item['base']+':'+path,check=False)
-            prepared=tree/path
-            current=prepared.read_bytes() if prepared.is_file() else None
-            base=original.stdout if original.returncode==0 else None
-            if base!=current:
-                overlays[path]={'base':base64.b64encode(base).decode() if base is not None else None,
-                                'prepared':base64.b64encode(current).decode() if current is not None else None}
+        tree=h.repository_root(s,name)
         owned=git(h,tree,'ls-files','-z','--cached','--others','--exclude-standard').stdout.decode().split('\0')
         owned+=git(h,tree,'ls-files','-z','--others','--ignored','--exclude-standard').stdout.decode().split('\0')
-        result['repos'][name]={'ownedFiles':[v for v in owned if internal(v)],'overlays':overlays,'base':item['base'],'source':item['source'],
+        result['repos'][name]={'ownedFiles':[v for v in owned if internal(v)],'overlays':overlays(h,tree,item['base']),'base':item['base'],'source':item['source'],
                                'branch':item['branch'],'worktree':str(tree),
                                'commonDir':str((tree/out(h,tree,'rev-parse','--git-common-dir')).resolve())}
         # Only start's primary worktree receives the input specs. Keep an exact
@@ -196,6 +202,8 @@ def evidence(h,s):
     h.require(report.get('status')=='pass' and s.get('approval',{}).get('version')==s.get('approvedCandidate'),'Aprobación o QA no vigentes.')
     paths={name:h.sha(h.safe_path(h.jobdir(s['id'])/'artifacts',name)) for name in report.get('artifacts',[])}
     for name,receipt in s.get('receipts',{}).items():
+        if receipt.get('status')=='not_repeated':
+            h.require(receipt.get('bases'),'Falta la base de una comprobación no repetida: '+name);continue
         log=Path(receipt.get('log',''))
         h.require(receipt.get('status')=='passed' and log.resolve().is_relative_to(h.jobdir(s['id']).resolve()) and
                   log.is_file() and h.sha(log)==receipt.get('logSha256') and h.verification_module().archives_valid(h,s,receipt),

@@ -771,6 +771,9 @@ def prepare(a):
         if config().get('publication',{}).get('enabled'):
             publication_module().capture(CoreContext(),s)
             runtime_module('synchronization').initialize(CoreContext(),s)
+        else:
+            s['overlays'] = {name: publication_module().overlays(CoreContext(), repository_root(s, name), commit)
+                             for name, commit in repositories_module().bases(CoreContext(), s).items()}
         runtime_module('spec_readiness').verify_copy(CoreContext(),s)
         runtime_module('spec_status').capture(CoreContext(),s)
         setup_module().capture_job_preflight(CoreContext(), s, getattr(a, 'test_preflight', None))
@@ -907,6 +910,22 @@ def prune_previews(s):
             save(s,'preview_invalidated_'+service['name'])
 
 
+COLD_START_SECONDS = 600
+
+
+def wait_healthy(s, service, process, cold):
+    """A cold service compiles before it listens; from then on it gets the usual time. A dead one fails at once."""
+    def poll(seconds, until=lambda: False):
+        for _ in range(seconds):
+            if health_ok(s, service, process): return True
+            if until(): break
+            time.sleep(1)
+        return False
+    if cold and poll(COLD_START_SECONDS, lambda: group_owns_listener(process['pid'], service['port'])): return
+    require(poll(config().get('previewTimeoutSeconds', 90)),
+            'El servicio no quedó saludable: '+service['name']+(' (arranque en frío)' if cold else '')+'. Log: '+process['log'])
+
+
 def preview(s):
     prune_previews(s)
     s.setdefault('previews',{})
@@ -926,11 +945,9 @@ def preview(s):
             state={'pid':p.pid,'start':process_identity(p.pid),'artifactsVersion':artifacts,'serviceVersion':signature,'log':str(log)}
             s['previews'][name]=state
             save(s,'preview_started_'+name)
-            for _ in range(config().get('previewTimeoutSeconds',90)):
-                if health_ok(s,service,state):break
-                time.sleep(1)
-            else:raise Blocked('El servicio no quedó saludable: '+name)
-            step_event(s,'preview-'+name,'passed','servicio iniciado',time.monotonic()-started)
+            cold=verification_module().cold(CoreContext(),s,service)
+            wait_healthy(s,service,state,cold)
+            step_event(s,'preview-'+name,'passed','servicio iniciado en frío: su suite no se repitió' if cold else 'servicio iniciado',time.monotonic()-started)
     except Exception:
         stop_preview(s)
         save(s,'preview_failed_stopped')
@@ -1124,6 +1141,8 @@ def qa_template(s):
             text = safe_path(repository_root(s), actual).read_text()
             ids.extend(re.findall(r'^-\s+(AC-[0-9]+):', text, re.M))
         if ids: report['criteria'] = [{'id': v, 'status': 'pending', 'evidence': ''} for v in dict.fromkeys(ids)]
+        skipped = verification_module().not_repeated(s)
+        if skipped: report['notRepeatedChecks'] = skipped
         atomic(path, report)
     print(str(path))
 
@@ -1143,8 +1162,9 @@ def brief(s):
     value['scopeDecisions']=s.get('scopeDecisions',[])
     value['publication']=pull_requests(s)
     value['specCompletion']=s.get('specCompletion')
-    value['bases']={n:v.get('base') for n,v in s.get('repositories',{}).items()}
+    value['bases']=repositories_module().bases(CoreContext(),s) if s.get('repositories') else {}
     value['checks']={k:{f:v.get(f) for f in ('status','summary','attempt')} for k,v in s.get('receipts',{}).items()}
+    value['notRepeatedChecks']=verification_module().not_repeated(s)
     value['checkPlan']=[{k:step[k] for k in ('id','repo','cwd','command','reports') if k in step}
                         for step in cfg.get('checks',[])]
     value['testReports']=cfg.get('testReports',{})

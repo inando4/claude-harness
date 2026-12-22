@@ -118,6 +118,15 @@ Path('.harness/reports/junit.xml').write_text('<testsuite tests="1" failures="0"
                 assert state['stage']=='ready_for_qa'
                 assert json.loads((h.STORE/'setup.json').read_text())['runtimeValidation']['result']=='checks_and_preview_passed'
                 assert len(state['previews'])==len(cfg['services'])
+                # Nothing differs from the base yet: no check repeats, none counts as passed and previews start cold.
+                count=Path(state['worktree'])/'.harness/reports/count'
+                assert {v['status'] for v in state['receipts'].values()}=={'not_repeated'} and not state['tests'] and not count.exists()
+                assert len(h.brief(state)['notRepeatedChecks'])==len(cfg['checks'])
+                comment='\n# job edit\n' if stack=='python' else '\n// job edit\n'
+                server='server.py' if stack=='python' else 'server.cjs'
+                for tree in map(Path,h.repository_roots(state).values()):(tree/server).write_text((tree/server).read_text()+comment)
+                h.verify(state);h.preview_valid(state)
+                assert {v['status'] for v in state['receipts'].values()}=={'passed'} and count.read_text()=='1'
                 first_pids={k:v['pid'] for k,v in state['previews'].items()}
                 before_receipts=json.loads(json.dumps(state['receipts']))
                 h.verify(state);h.preview_valid(state)
@@ -133,10 +142,9 @@ Path('.harness/reports/junit.xml').write_text('<testsuite tests="1" failures="0"
                 assert any(row['id'].startswith('graph-') and row['status']=='passed' for row in state['steps'])
                 h.verify(state,force=True);h.preview_valid(state)
                 assert state['receipts']!=before_receipts
-                assert int((Path(state['worktree'])/'.harness/reports/count').read_text())==2
+                assert int(count.read_text())==2
                 assert {k:v['pid'] for k,v in state['previews'].items()}==first_pids
-                product=tree/('server.py' if stack=='python' else 'server.cjs')
-                product.write_text(product.read_text()+('\n# product edit\n' if stack=='python' else '\n// product edit\n'))
+                (tree/server).write_text((tree/server).read_text()+comment)
                 h.verify(state);h.preview_valid(state)
                 assert state['previews']['web']['pid']!=first_pids['web']
                 if stack=='separate-repos':assert state['previews']['api']['pid']==first_pids['api']
@@ -144,7 +152,7 @@ Path('.harness/reports/junit.xml').write_text('<testsuite tests="1" failures="0"
                 # Deliberately no synthetic QA pass or human approval.
                 h.release_browser(state)
                 other=h.load('second');assert other['stage']==('ready_for_qa' if stack=='separate-repos' else 'implementing')
-                print('PASS:',stack,'installation, setup, start, isolated worktrees/ports, checks, Graphify,',len(cfg['services']),'live service(s), cached checks, graph refresh, stable PIDs, force, QA gate')
+                print('PASS:',stack,'installation, setup, start, isolated worktrees/ports, checks, Graphify,',len(cfg['services']),'live service(s), checks not repeated on the base, cached checks, graph refresh, stable PIDs, force, QA gate')
             finally:
                 for state in jobs:h.stop_preview(state)
     print('Disposable repositories removed. No Claude/model calls, original repository or database changes.')

@@ -195,6 +195,7 @@ def record_runtime(h, s):
     record = json.loads(path.read_text())
     if record.get('configSha256') != h.sha(h.ROOT/'harness/config.json'): return
     record['runtimeValidation'] = {'job':s['id'],'at':time.time(),'result':'checks_and_preview_passed',
+                                  'notRepeated':[row['id'] for row in h.verification_module().not_repeated(s)],
                                   'qa':'pending','humanApproval':'pending'}
     h.atomic(path,record)
 

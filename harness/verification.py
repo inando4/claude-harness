@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import time
 
 
@@ -42,13 +43,18 @@ def validate(h):
                   'Cada informe debe pertenecer exactamente a un check mediante reports.')
 
 
+def considered(name, excludes=()):
+    """Controller files and documentation are never inputs of a check."""
+    if name.startswith(('harness/','.claude/','.harness/','graphify-out/','docs/','specs/')) or name in {'CLAUDE.md','CLAUDE.MD'}:return False
+    return not any(fnmatch.fnmatchcase(name,p) for p in excludes)
+
+
 def files(h, tree, excludes=()):
     tree=Path(tree)
     names=h.run(['git','ls-files','-z','--cached','--others','--exclude-standard'],cwd=tree).split('\0')
     result={}
     for name in sorted(set(names)):
-        if not name or name.startswith(('harness/','.claude/','.harness/','graphify-out/','docs/','specs/')) or name in {'CLAUDE.md','CLAUDE.MD'}:continue
-        if any(fnmatch.fnmatchcase(name,p) for p in excludes):continue
+        if not name or not considered(name,excludes):continue
         p=tree/name
         if p.is_symlink():
             # Include target content too when internal; external links cannot be cached.
@@ -117,6 +123,43 @@ def key(h,s,step):
     return digest(components(h,s,step))
 
 
+def untouched(h,s,step,phase):
+    """Commits that already hold every input of a check, or None when it has to run.
+
+    Only a complete declaration qualifies, and any doubt runs it: setup and build make what the
+    previews need, and a declared output or a dependent group needs this very run.
+    """
+    if s.get('forceVerification') or phase!='checks' or not step.get('cache') or step.get('usesDatabase') is not False:return None
+    if not step.get('inputs') or step.get('outputs'):return None
+    steps={v['id']:v for name in ('setup','checks','build') for v in h.config().get(name,[]) if 'id' in v}
+    if any(step['id'] in v.get('dependsOn',[]) for v in steps.values()):return None
+    pending=[step];scopes=[]
+    while pending:
+        current=pending.pop();scopes+=current.get('inputs') or [{'repo':current.get('repo')}]
+        pending+=[steps[name] for name in current.get('dependsOn',[])]
+    module=h.repositories_module();known=module.bases(h,s);changed={};result={}
+    try:
+        for scope in scopes:
+            name=scope.get('repo') or module.primary(h)
+            if name not in known:return None
+            if name not in changed:changed[name]=[row['path'] for row in module.changes(h,s,name)]
+            if any(considered(path,scope.get('exclude',[])) for path in changed[name]):return None
+            result[name]=known[name]
+    except (h.Blocked,OSError,ValueError,subprocess.TimeoutExpired):return None
+    return result
+
+
+def not_repeated(s):
+    """Checks without a run of their own: the base already holds the same inputs. Never a pass."""
+    return [{'id':name,'bases':row['bases']} for name,row in s.get('receipts',{}).items() if row.get('status')=='not_repeated']
+
+
+def cold(h,s,service):
+    """The preview compiles its repository from scratch when the check that did it was not repeated."""
+    name=service.get('repo') or h.repositories_module().primary(h)
+    return any(name in row['bases'] for row in not_repeated(s))
+
+
 def group(h,s,step,identifier,reports,execute,phase=None):
     cached=bool(step.get('cache'))
     # Live database checks must always execute; Testcontainers-only suites declare usesDatabase:false.
@@ -137,7 +180,16 @@ def group(h,s,step,identifier,reports,execute,phase=None):
             h.step_event(s,identifier,'reused','entradas y evidencia vigentes',0)
             return old.get('summary',{})
         reason='evidencia ausente o modificada'
+    elif old and old.get('status')=='not_repeated':reason='cambiaron sus entradas respecto de la base'
     elif old:reason='cambiaron entradas, herramientas o dependencias'
+    bases=untouched(h,s,step,phase)
+    if bases:
+        # An older report would read as evidence of this version.
+        for pattern in reports.values():
+            for p in h.adapter_call('matching',s,pattern):p.unlink()
+        receipts[identifier]={'status':'not_repeated','bases':bases,'definition':digest(step),'attempt':s.get('attempt')}
+        h.step_event(s,identifier,'not_repeated','sus entradas son iguales a la base '+', '.join(n+' '+v[:12] for n,v in bases.items()),0)
+        return {}
     receipts.pop(identifier,None)
     h.step_event(s,identifier,'running',reason,0)
     started=time.monotonic()
@@ -185,6 +237,10 @@ def validate_receipts(h,s):
         for step in h.config().get(phase,[]):
             if not step.get('cache') or (h.has_database() and step.get('usesDatabase',True) is not False):continue
             old=s.get('receipts',{}).get(step['id'],{})
+            if old.get('status')=='not_repeated':
+                h.require(old.get('definition')==digest(step) and untouched(h,s,step,phase),
+                          'Resultado invalidado: '+step['id']+' (no se repitió y sus entradas ya no son iguales a la base). Revisa la causa antes de recheck/verify.')
+                continue
             reports={name:h.config()['testReports'][name] for name in step.get('reports',[])}
             reason = 'evidencia, informe o log ausente/modificado'
             try:
