@@ -43,8 +43,10 @@ class WordTests(unittest.TestCase):
         for text in ('sí', 'Si', ' SÍ. ', '¡Sí!', 'si\n'): self.assertEqual(normal(text), 'si')
         for text in ('Apruebo', 'APRUEBO.', '¡apruebo!'): self.assertEqual(normal(text), 'apruebo')
         self.assertEqual(normal('Lista  y\nempieza.'), 'lista y empieza')
+        for text in ('sí bro', 'Ok, sí', 'si, por favor.'): self.assertEqual(normal(text), 'si')
+        for text in ('ok bro, apruebo', 'apruebo bro, gracias!'): self.assertEqual(normal(text), 'apruebo')
         words = h.runtime_module('consent').WORDS
-        for text in ('sí?', '¿apruebo?', 'sí, pero cambia el color', 'no apruebo', 'apruebo todo', 'lista de cambios', 'lista y empieza mañana', '"sí"', '> sí', 'sì señor', ''):
+        for text in ('sí?', '¿apruebo?', 'sí, pero cambia el color', 'no apruebo', 'apruebo todo', 'lista de cambios', 'lista y empieza mañana', '"sí"', '> sí', 'sì señor', 'sí bro pero espera', 'ok', 'bro', 'gracias', ''):
             self.assertNotIn(normal(text), words, text)
 
 
@@ -66,6 +68,20 @@ class DeliveryTests(Base, unittest.TestCase):
         value = self.show(); self.assertEqual(value['reply'], 'apruebo'); self.assertRegex(value['code'], '^APROBAR [a-f0-9]{8}$')
         self.assertIn('confirmó la entrega', self.say('Apruebo.'))
         self.assertEqual(self.accept()['stage'], 'documenting')
+
+    def fixes_on(self):
+        fixer = h.runtime_module('auto_fix'); fixer.enabled = lambda h: True
+        return patch.object(h, 'runtime_module', side_effect=lambda name, real=h.runtime_module: fixer if name == 'auto_fix' else real(name))
+
+    def test_automatic_fixes_need_their_scope_in_front_of_the_user(self):
+        with self.fixes_on():
+            value = self.show(); self.assertIn('sin volver a preguntarte', value['scope'])
+            self.say('apruebo'); self.assertNotIn('autoFix', self.accept()['approval'])
+
+    def test_automatic_fixes_are_authorized_by_the_shown_scope(self):
+        with self.fixes_on():
+            value = self.show(); self.log.says('**Autoriza:** ' + value['scope'])
+            self.say('apruebo'); self.assertTrue(self.accept()['approval']['autoFix'])
 
     def test_a_question_in_between_does_not_void_an_unequivocal_word(self):
         self.show(); self.assertIsNone(self.say('¿y en el celular?')); self.log.says('También.')
@@ -209,14 +225,21 @@ class CorrectionAnswerTests(Base, unittest.TestCase):
 
     def tearDown(self): self.fx.tearDown()
 
+    def says(self, shown): self.log.says('Diff: ' + ' '.join(v['diff'] for v in shown['repositories'].values()))
+
+    def test_yes_without_seeing_the_correction_delivers_nothing(self):
+        self.fx.edit(); self.fx.review(); self.log.says('¿Lo subo?'); self.say('sí')
+        with self.assertRaisesRegex(h.Blocked, 'no se mostró completa'): self.fx.mod.accept(self.ctx, self.fx.s)
+        self.assertEqual(self.fx.remote(), self.fx.published)
+
     def test_yes_delivers_the_shown_correction_only_once(self):
-        self.fx.edit(); shown = self.fx.review(); self.assertEqual(shown['reply'], 'sí'); self.log.says('Diff y alcance.')
+        self.fx.edit(); shown = self.fx.review(); self.assertEqual(shown['reply'], 'sí'); self.says(shown)
         self.assertIn('accept-correction', self.say('sí')); self.fx.mod.accept(self.ctx, self.fx.s)
         self.assertEqual(self.fx.s['stage'], 'awaiting_ci'); self.assertEqual(self.fx.remote(), self.fx.item()['commit'])
         self.assertIsNone(self.say('sí'))
 
     def test_an_edit_after_yes_expires_it(self):
-        self.fx.edit(); self.fx.review(); self.log.says('Diff y alcance.'); self.say('sí'); self.fx.edit('something else')
+        self.fx.edit(); self.says(self.fx.review()); self.say('sí'); self.fx.edit('something else')
         with self.assertRaisesRegex(h.Blocked, 'ya no vale'): self.fx.mod.accept(self.ctx, self.fx.s)
         self.assertEqual(self.fx.remote(), self.fx.published)
 

@@ -296,7 +296,7 @@ Internamente, `review <id> --session-id "${CLAUDE_SESSION_ID}"` prepara la solic
 | `apruebo` | La entrega mostrada |
 | `sí` | Lo último mostrado: una corrección del PR, un cambio de alcance o más ciclos |
 
-La palabra debe ser todo el mensaje; no importan mayúsculas, tildes ni el punto final. Cada respuesta queda atada a la versión exacta que viste: si algo cambia, caduca. `sí` solo vale justo después de la solicitud; si escribes otra cosa en medio, Claude tiene que mostrártela de nuevo. Con varias solicitudes pendientes no se registra ninguna.
+La palabra debe ser todo el mensaje; no importan mayúsculas, tildes ni el punto final, y puede llevar una cortesía («ok, apruebo», «sí, gracias»). Cada respuesta queda atada a la versión exacta que viste: si algo cambia, caduca. `sí` solo vale justo después de la solicitud; si escribes otra cosa en medio, Claude tiene que mostrártela de nuevo. Con varias solicitudes pendientes no se registra ninguna.
 
 El hook también recibe mensajes de otras sesiones, tareas programadas y agentes. Por eso, antes de usar una respuesta, el controlador comprueba en la conversación que la escribiste tú y después de ver la solicitud. Si no puede comprobarlo (por ejemplo, la escribiste mientras Claude aún trabajaba), no la acepta y te da la frase con código, como `APROBAR a1b2c3d4`, que sigue funcionando siempre. `recover` conserva su código porque traspasa el trabajo a otra sesión.
 

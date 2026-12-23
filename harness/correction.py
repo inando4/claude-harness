@@ -212,7 +212,7 @@ def accept(h,s):
               consent.get('sessionId')==s['conversation']['sessionId'] and consent.get('token')==request['token'] and
               consent.get('digest')==request['digest'] and consent.get('at',0)>=request['at'],
               'Falta confirmación explícita del usuario en esta conversación para la corrección mostrada.')
-    h.runtime_module('consent').verify(h,consent['sessionId'],consent.get('proof'),'CORREGIR '+request['token'],[])
+    h.runtime_module('consent').verify(h,consent['sessionId'],consent.get('proof'),'CORREGIR '+request['token'],[request['digest'][:12]])
     value=prepare(h,s)
     if value['digest']!=request['digest']:
         void(h,s);h.save(s,'correction_confirmation_expired')

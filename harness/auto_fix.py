@@ -54,6 +54,11 @@ def scope(h):
             f'arreglos pequeños, hasta {MAX_SESSIONS} intentos. No toca avisos de seguridad, migraciones, acceso ni configuración; en esos casos te avisa.')
 
 
+def told(h,read):
+    """Whether the user had this permission in front of them; read is the plain text of the conversation."""
+    return h.runtime_module('request').plain(scope(h)) in read
+
+
 def rows(s):return (s.get('autoFix') or {}).get('attempts',[])
 
 

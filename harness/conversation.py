@@ -129,8 +129,10 @@ def accept(h, s):
               and c.get('sessionId') == s['conversation']['sessionId']
               and c.get('token') == req.get('token') and c.get('version') == req.get('version')
               and c.get('at', 0) >= req.get('at', float('inf')), 'Falta confirmación explícita del usuario en esta conversación.')
-    h.runtime_module('consent').verify(h, c['sessionId'], c.get('proof'), 'APROBAR ' + req['token'], ['apruebo'])
-    h.approve(s, c['version'], confirm=False, fixes=req.get('autoFix', False))
+    read = h.runtime_module('consent').verify(h, c['sessionId'], c.get('proof'), 'APROBAR ' + req['token'], ['apruebo'])
+    # Automatic fixes need more than the word: the user must have been told about them.
+    fixes = req.get('autoFix', False) and (read is None or h.runtime_module('auto_fix').told(h, read))
+    h.approve(s, c['version'], confirm=False, fixes=fixes)
 
 
 

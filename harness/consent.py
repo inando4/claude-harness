@@ -22,13 +22,16 @@ CHOICES={'correction','order'}
 NAMES={'spec':'la spec','delivery':'la entrega','correction':'la corrección del PR','order':'el cambio de alcance o de ciclos'}
 TYPED={'typed','suggestion_accepted'}
 MAX_REQUESTS=20
+# Courtesies around the word; anything else makes it a different message.
+COURTESY=re.compile(r'^(?:(?:ok|okey|dale|listo|bro)[\s,]+)*(.+?)(?:[\s,]+(?:bro|por favor|porfa|gracias))*$')
 
 
 def normal(text):
-    """Case, accents, an opening ¡ and a final . or ! do not matter; any other character does."""
+    """Case, accents, an opening ¡, a final . or ! and a courtesy do not matter; anything else does."""
     text=re.sub(r'^¡\s*|[\s.!]+$','',text.strip())
     folded=''.join(v for v in unicodedata.normalize('NFD',text.casefold()) if v not in '\u0300\u0301')
-    return re.sub(r'\s+',' ',folded)
+    folded=re.sub(r'\s+',' ',folded);match=COURTESY.fullmatch(folded)
+    return match[1] if match and match[1] in WORDS else folded
 
 
 def path(h,sid):return h.STORE/'conversations'/sid/'shown.json'
@@ -130,7 +133,7 @@ def conversation(file):
 
 def verify(h,sid,proof,code,visible,wait=5):
     """The answer is in the conversation, typed by the user, after the request was in front of them."""
-    if not proof:return  # The phrase with its code: nobody can write it without having seen it.
+    if not proof:return None  # The phrase with its code: nobody can write it without having seen it.
     other=' Pide al usuario que escriba exactamente: '+code
     file=Path(proof.get('transcript') or '')
     h.require(proof.get('promptId') and file.name==sid+'.jsonl' and file.is_file() and not file.is_symlink(),
@@ -151,3 +154,4 @@ def verify(h,sid,proof,code,visible,wait=5):
     before=' '.join(plain(said(v)) for v in rows if v['type']=='assistant' and proof['shownAt']<=stamp(v['timestamp'])<=stamp(row['timestamp']))
     h.require(all(plain(v) in before for v in visible),
               'La solicitud no se mostró completa al usuario antes de su respuesta. Repite la revisión, muéstrale el texto literal y espera otra respuesta.')
+    return before
