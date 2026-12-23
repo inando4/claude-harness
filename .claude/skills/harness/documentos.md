@@ -1,6 +1,6 @@
 # Base de documentos para un proyecto sin documentación
 
-Solo para un repositorio que no tiene documentos propios: ninguno, o apenas un README o un `CLAUDE.md` con lo que puso el instalador. **Si ya tiene documentos, no uses esta base**: [setup.md](setup.md#mapa-de-documentación) explica cómo adaptarse a los suyos.
+Solo para un repositorio que no tiene documentos propios: ninguno, o apenas un README. **Si ya tiene documentos, no uses esta base**: [setup.md](setup.md#mapa-de-documentación) explica cómo adaptarse a los suyos.
 
 Enseña primero la lista de archivos que crearías y para qué sirve cada uno, y créalos solo si el usuario acepta. Puede quitar los que no quiera. Ofrece esto como punto de partida, no como norma.
 
@@ -35,7 +35,7 @@ Se carga entero en cada sesión: que quepa en unas 100 líneas. Es un mapa, sin 
 4. **Reglas de trabajo:** las que diga el usuario. Pregúntale una sola vez si quiere alguna, por ejemplo cómo responder o quién hace los commits; si no, omite la sección.
 5. **Mantenerlo al día:** borrar lo que dejó de ser cierto.
 
-Conserva las secciones del instalador.
+No copies las reglas del harness: están en `.claude/rules/harness.md` y Claude las carga solo.
 
 ## Cómo escribir
 

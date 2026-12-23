@@ -214,8 +214,9 @@ class SpecInstallationTests(unittest.TestCase):
         self.assertEqual(path.read_text(), expected)
         portable.installer.install(self.target, 'auto', update=True)
         self.assertEqual(path.read_text(), expected)
-        self.assertEqual((self.target / 'CLAUDE.md').read_text().count('## Autorización de specs'), 1)
-        self.assertEqual((self.target / 'CLAUDE.md').read_text().count('## Carpetas de specs'), 1)
+        rules = (self.target / '.claude/rules/harness.md').read_text()
+        self.assertIn('## Autorización de specs', rules); self.assertIn('## Carpetas de specs', rules)
+        self.assertFalse((self.target / 'CLAUDE.md').exists())
         for stage in ('Draft', 'Ready', 'Done'):
             self.assertTrue((self.target / 'specs' / stage / '.gitkeep').is_file())
         for name in ('harness/config.json', 'harness/claude-settings.json', '.harness/private.json'):

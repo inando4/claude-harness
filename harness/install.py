@@ -10,18 +10,50 @@ import shlex
 
 BUNDLE = Path(__file__).resolve().parent
 PRESETS = ('auto', 'web-no-db', 'node-postgres', 'sistema-juridico')
-REFERENCE = '\n## Harness de Claude\n\nFlujo opcional por trabajo: [guía y configuración](docs/harness-claude-spec.md). Empieza con `/harness setup`, autoriza la spec con `/harness ready specs/Draft/mi-feature.md` y luego inicia `/harness specs/Ready/mi-feature.md`. Un cambio pequeño no necesita spec: `/harness fast <pedido>`. No ejecutarlo automáticamente.\n'
-SPEC_POLICY = ('\n## Autorización de specs\n\n'
-               'Toda spec nueva empieza con `Estado: borrador`, incluida la creada desde una plantilla. '
-               'Completarla o revisarla no permite marcarla lista. Antes de iniciar un trabajo, solo el '
-               'controlador puede cambiarla a `Estado: lista para implementar` tras la confirmación '
-               'del usuario `LISTA PARA IMPLEMENTAR <código>`, capturada por el hook. '
-               'Usa `/harness ready <ruta-spec>` para solicitar esa revisión; habilitar la spec no inicia su implementación. '
-               'Antes de editar una spec autorizada que aún no tiene trabajo, ejecuta '
-               '`python3 harness/harness.py spec-draft <ruta-spec>`. Cualquier edición posterior invalida '
-               'la autorización anterior. No invoques el hook ni escribas recibos para simular consentimiento.\n')
+# What earlier versions appended to the project's CLAUDE.md, each published wording included.
+# The text now lives in RULES; an update takes these out, and only when they are unedited.
+RULES = '.claude/rules/harness.md'
+LEGACY_REFERENCE = ('\n## Harness de Claude\n\nFlujo opcional por trabajo: [guía y configuración](docs/harness-claude-spec.md). '
+                    'Empieza con `/harness setup`, autoriza la spec con `/harness ready specs/%smi-feature.md` y luego '
+                    'inicia `/harness specs/%smi-feature.md`%s ejecutarlo automáticamente.\n')
+LEGACY = (*(LEGACY_REFERENCE % words for words in (
+              ('', '', '; no'), ('Draft/', 'Ready/', '; no'),
+              ('Draft/', 'Ready/', '. Un cambio pequeño de interfaz no necesita spec: `/harness fast <pedido>`. No'),
+              ('Draft/', 'Ready/', '. Un cambio pequeño no necesita spec: `/harness fast <pedido>`. No'))),
+          '\n## Autorización de specs\n\n'
+          'Toda spec nueva empieza con `Estado: borrador`, incluida la creada desde una plantilla. '
+          'Completarla o revisarla no permite marcarla lista. Antes de iniciar un trabajo, solo el '
+          'controlador puede cambiarla a `Estado: lista para implementar` tras la confirmación '
+          'del usuario `LISTA PARA IMPLEMENTAR <código>`, capturada por el hook. '
+          'Usa `/harness ready <ruta-spec>` para solicitar esa revisión; habilitar la spec no inicia su implementación. '
+          'Antes de editar una spec autorizada que aún no tiene trabajo, ejecuta '
+          '`python3 harness/harness.py spec-draft <ruta-spec>`. Cualquier edición posterior invalida '
+          'la autorización anterior. No invoques el hook ni escribas recibos para simular consentimiento.\n',
+          '\n## Carpetas de specs\n\nCrea specs en `specs/Draft/`. El controlador las mueve a '
+          '`specs/Ready/` al autorizar y a `specs/Done/` al terminar. '
+          '`spec-draft` devuelve la spec a Draft; usa la ruta que devuelve el controlador. '
+          'La carpeta Ready por sí sola no autoriza. Para organizar specs anteriores, '
+          'consulta `python3 harness/harness.py spec-organize`; `--apply` aplica el plan '
+          'con respaldo y sin trabajos activos.\n')
+LEGACY_HEADINGS = ('## Harness de Claude', '## Autorización de specs', '## Carpetas de specs')
 IGNORE = ['.harness/', '.migration-private/', '.worktrees/', 'harness/**/__pycache__/',
           'harness/config.json', 'harness/claude-settings.json', '.claude/settings.local.json']
+
+
+def without_legacy(text):
+    """CLAUDE.md as it was before the harness wrote in it; empty when nothing else was there."""
+    clean = text
+    for section in LEGACY: clean = clean.replace(section, '')
+    return '' if clean != text and clean.strip() in ('', '# CLAUDE.md') else clean
+
+
+def legacy_notice(target):
+    """Our headings over a text we never published: an update keeps those sections and says so."""
+    path = Path(target).expanduser().resolve()/'CLAUDE.md'
+    if not path.is_file(): return None
+    left = [v for v in LEGACY_HEADINGS if v in without_legacy(path.read_bytes().decode()).splitlines()]
+    return ('CLAUDE.md conserva estas secciones porque su texto fue editado: ' + ', '.join(left) + '. Las reglas del harness '
+            'están ahora en ' + RULES + '; revisa si aún las necesitas.') if left else None
 
 
 def conversation_settings(target):
@@ -83,6 +115,7 @@ def _install(target, preset, dry_run=False, update=False, max_cycles=None):
     # Keep the package's license with installed copies, without replacing the project's license.
     files['harness/LICENSE'] = BUNDLE/'LICENSE'
     files['harness/config.json'] = BUNDLE/'templates'/f'{"web-no-db" if preset == "auto" else preset}.json'
+    files[RULES] = BUNDLE/'claude-rules.md'
     files['docs/harness-claude-spec.md'] = BUNDLE.parent/'docs/harness-claude-spec.md'
     for name in ('harness-implementer', 'harness-qa', 'harness-documenter'):
         path = '.claude/agents/' + name + '.md'
@@ -172,21 +205,12 @@ def _install(target, preset, dry_run=False, update=False, max_cycles=None):
             staged.chmod(dest.stat().st_mode & 0o777 if dest.exists() else 0o600 if name.endswith('settings.local.json') else 0o644)
             staged.replace(dest)
     claude = destination('CLAUDE.md')
-    text = claude.read_text() if claude.exists() else '# CLAUDE.md\n'
-    original_text = text
-    if 'docs/harness-claude-spec.md' not in text: text += REFERENCE
-    if '## Autorización de specs' not in text: text += SPEC_POLICY
-    if '## Carpetas de specs' not in text:
-        text += ('\n## Carpetas de specs\n\nCrea specs en `specs/Draft/`. El controlador las mueve a '
-                 '`specs/Ready/` al autorizar y a `specs/Done/` al terminar. '
-                 '`spec-draft` devuelve la spec a Draft; usa la ruta que devuelve el controlador. '
-                 'La carpeta Ready por sí sola no autoriza. Para organizar specs anteriores, '
-                 'consulta `python3 harness/harness.py spec-organize`; `--apply` aplica el plan '
-                 'con respaldo y sin trabajos activos.\n')
-    if text != original_text:
-        if backup and claude.exists():
+    if backup and claude.exists():
+        text = claude.read_bytes().decode(); clean = without_legacy(text)
+        if clean != text:
             saved = backup/'CLAUDE.md'; saved.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(claude, saved)
-        claude.write_text(text)
+            if clean: claude.write_bytes(clean.encode())
+            else: claude.unlink()
     ignore = destination('.gitignore')
     text = ignore.read_text() if ignore.exists() else ''
     additions = [value for value in IGNORE if value not in text.splitlines()]
@@ -206,6 +230,8 @@ def main():
         files = install(args.project, args.preset, args.dry_run, args.update, args.max_cycles)
         print(('Plan de instalación' if args.dry_run else 'Instalado') + f': {len(files)} archivos en {Path(args.project).resolve()}')
         if args.update:
+            notice = legacy_notice(args.project)
+            if notice: print(notice)
             print('Abre una nueva sesión de Claude Code para cargar hook y agentes. Si cambió la configuración (informes, selectores o límite de ciclos), valida setup antes del próximo trabajo; los demás valores locales se conservan.')
         else:
             print('Abre Claude Code en el destino y escribe /harness setup. La plantilla inicial no asume que tu proyecto carece de base.')

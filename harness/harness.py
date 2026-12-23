@@ -772,7 +772,7 @@ def prepare(a):
             shutil.copytree(ROOT / name, tree / name, dirs_exist_ok=True,
                             ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
         s['specInputFiles'] = runtime_module('spec_layout').input_files(CoreContext(), specs)
-        for name in ('.gitignore', 'CLAUDE.md', 'docs/harness-claude-spec.md', *s['specInputFiles']):
+        for name in ('.gitignore', 'CLAUDE.md', '.claude/rules/harness.md', 'docs/harness-claude-spec.md', *s['specInputFiles']):
             if not (ROOT / name).is_file():
                 continue
             dest = tree / name

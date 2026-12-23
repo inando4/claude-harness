@@ -82,6 +82,10 @@ class PublicationTests(unittest.TestCase):
 
     def publish(self):self.pub.publish(h.CoreContext(),self.s)
 
+    def test_only_the_harness_rules_file_stays_out_of_the_pr(self):
+        self.assertTrue(self.pub.internal('.claude/rules/harness.md'))
+        self.assertFalse(self.pub.internal('.claude/rules/style.md'))
+
     def test_waits_for_both_merges_without_repeating_ci_or_stopping_resources(self):
         self.publish();self.fake.pr_states[str(self.front)]='open'
         with patch.object(h,'stop_preview') as stop:

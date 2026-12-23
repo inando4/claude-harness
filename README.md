@@ -32,7 +32,7 @@ python3 harness/install.py /ruta/a/tu-proyecto
 
 El destino debe ser un repositorio Git existente; necesitará al menos un commit antes de iniciar trabajos. Sustituye `/ruta/a/tu-proyecto` por su ruta real. Si backend y frontend tienen repositorios separados, instala solo en el backend: setup incorpora el frontend al mismo controlador.
 
-El instalador incorpora `harness/`, la skill `/harness`, tres agentes, la guía, la plantilla de spec y el hook local de autorización. Conserva tus instrucciones y permisos ajenos al harness; ante archivos incompatibles se detiene antes de escribir. No copies únicamente `install.py`: necesita el resto del repositorio.
+El instalador incorpora `harness/`, la skill `/harness`, tres agentes, sus reglas en `.claude/rules/harness.md`, la guía, la plantilla de spec y el hook local de autorización. No escribe en tu `CLAUDE.md` y conserva los permisos ajenos al harness; ante archivos incompatibles se detiene antes de escribir. No copies únicamente `install.py`: necesita el resto del repositorio.
 
 Abre **una sesión nueva de Claude Code en el proyecto destino** y escribe:
 

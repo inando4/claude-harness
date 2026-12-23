@@ -136,13 +136,50 @@ class PortabilityTests(unittest.TestCase):
         (target/'LICENSE').write_text('Project-specific license\n')
         installer.install(target,'web-no-db')
         installer.install(target,'web-no-db')
-        self.assertTrue((target/'CLAUDE.md').read_text().startswith('Keep my rules'))
+        self.assertEqual((target/'CLAUDE.md').read_text(),'Keep my rules\n')
         self.assertEqual((target/'.gitignore').read_text().count('.harness/'),1)
         self.assertFalse((target/'.harness').exists())
         self.assertFalse((target/'harness/__pycache__').exists())
         self.assertEqual((target/'LICENSE').read_text(),'Project-specific license\n')
         self.assertEqual((target/'harness/LICENSE').read_bytes(),(installer.BUNDLE/'LICENSE').read_bytes())
         self.assertEqual(json.loads((target/'harness/config.json').read_text())['database']['provider'],'none')
+
+    def test_update_takes_the_harness_text_out_of_the_project_instructions(self):
+        target=self.root/'destination';target.mkdir()
+        subprocess.run(['git','init','-q',str(target)],check=True)
+        installer.install(target,'web-no-db')
+        path=target/'CLAUDE.md';rules=target/'.claude/rules/harness.md'
+        *references,policy,folders=installer.LEGACY
+        self.assertEqual(len(references),4)
+        # Every published wording, before, between and after the project's own text.
+        for reference in references:
+            for text,expected in (
+                ('# CLAUDE.md\n'+reference+policy+folders,None),
+                ('# CLAUDE.md\n'+reference+policy,None),
+                ('# CLAUDE.md\n\n@CLAUDE.MD\n'+reference+policy+folders,'# CLAUDE.md\n\n@CLAUDE.MD\n'),
+                ('Mine\r\n'+reference+policy+folders+'\n## Later\n\nAlso mine\n','Mine\r\n\n## Later\n\nAlso mine\n')):
+                path.write_bytes(text.encode());rules.write_text('old rules')
+                installer.install(target,'auto',dry_run=True,update=True)
+                self.assertEqual(path.read_bytes().decode(),text)
+                installer.install(target,'auto',update=True)
+                self.assertEqual(path.read_bytes().decode() if path.exists() else None,expected)
+                self.assertEqual(rules.read_bytes(),(installer.BUNDLE/'claude-rules.md').read_bytes())
+                self.assertIn(text.encode(),[v.read_bytes() for v in (target/'.harness/install-backups').glob('*/CLAUDE.md')])
+                self.assertIsNone(installer.legacy_notice(target))
+
+    def test_update_keeps_and_reports_an_edited_section(self):
+        target=self.root/'destination';target.mkdir()
+        subprocess.run(['git','init','-q',str(target)],check=True)
+        installer.install(target,'web-no-db')
+        reference,policy=installer.LEGACY[0],installer.LEGACY[-2]
+        edited=policy.replace('Toda spec nueva','En este proyecto, toda spec nueva')
+        path=target/'CLAUDE.md';path.write_text('# CLAUDE.md\n'+reference+edited)
+        installer.install(target,'auto',update=True)
+        self.assertEqual(path.read_text(),'# CLAUDE.md\n'+edited)
+        self.assertIn('## Autorización de specs',installer.legacy_notice(target))
+        # A heading-only file the harness never wrote in is left alone.
+        path.write_text('# CLAUDE.md\n');installer.install(target,'auto',update=True)
+        self.assertEqual(path.read_text(),'# CLAUDE.md\n')
 
     def test_install_conflict_aborts_before_writing(self):
         target=self.root/'destination';target.mkdir()
