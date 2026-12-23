@@ -40,6 +40,7 @@ Cada instalación tiene un controlador en un repositorio principal (normalmente 
 | [skill /harness](../.claude/skills/harness/SKILL.md) | Entrada única: setup, inicio de specs y coordinación de roles |
 | [Conversación y consentimiento](../harness/conversation.py) | Vincular sesión, solicitar revisión y registrar la respuesta explícita del usuario |
 | [Respuestas del chat](../harness/consent.py) | Reconocer `lista`, `apruebo` y `sí`, y comprobar que las escribió el usuario tras ver la solicitud |
+| [Arreglo automático](../harness/auto_fix.py) | Corregir un check en rojo del PR con una sesión limitada, y rechazar lo que no sea pequeño y seguro |
 | [Alcance y ciclos](../harness/order.py) | Confirmar en el chat un cambio de alcance o más ciclos |
 | [Pedido del chat](../harness/request.py) | Guardar las palabras exactas de `/harness fast` y crear con ellas la spec interna |
 | [Carril](../harness/lane.py) | Decidir con el cambio real si basta el carril rápido, subir al completo y validar el QA acotado |
@@ -392,7 +393,7 @@ La actualización se bloquea si hay cualquier trabajo abierto. Conserva `harness
 | Límite agotado | Tú decides si ampliarlo: Claude muestra el nuevo límite y respondes `sí`, o en la terminal `extend <id> --cycles 20` y `AMPLIAR <id>` |
 | El cambio merece más revisión que la del carril rápido | `lane <id> full "motivo"` y seguir con el QA completo |
 | QA no converge en un criterio | Tú fijas el alcance: Claude muestra el texto y respondes `sí`, o en la terminal `decision <id> "texto"` y `DECIDIR <id>` |
-| CI fallido por el cambio, o un check no obligatorio en rojo que quieres arreglar | Con el PR abierto, corregir en el worktree y `review-correction <id>`; responder `sí` |
+| CI fallido por el cambio, o un check no obligatorio en rojo que quieres arreglar | Si el [arreglo automático](#arreglo-automático) no lo resolvió: con el PR abierto, corregir en el worktree y `review-correction <id>`; responder `sí` |
 | Alguien subió commits al PR | `review-correction <id>` los muestra; responder `sí` para aceptarlos |
 | CI fallido por algo ajeno al cambio | Relanzarlo en GitHub y ejecutar `finalize <id>` |
 | Interrupción durante preparación | Inspeccionar estado/logs; cancelar y limpiar recursos propios antes de preparar con un ID nuevo |
@@ -403,11 +404,12 @@ La actualización se bloquea si hay cualquier trabajo abierto. Conserva `harness
 
 ### PR y limpieza sin repetir QA
 
-Configura una vez mediante `/harness setup`. El cierre usa Python y GitHub CLI, sin nuevos agentes: aprovecha aprobación, tests y evidencia existentes. Los hooks Git de validación se conservan; el hook Graphify compatible recibe `GRAPHIFY_SKIP_HOOK=1`. Si un hook modifica el contenido, se bloquea antes del push.
+Configura una vez mediante `/harness setup`. El cierre usa Python y GitHub CLI, y solo abre una sesión de Claude para el [arreglo automático](#arreglo-automático): aprovecha aprobación, tests y evidencia existentes. Los hooks Git de validación se conservan; el hook Graphify compatible recibe `GRAPHIFY_SKIP_HOOK=1`. Si un hook modifica el contenido, se bloquea antes del push.
 
 ```json
 "publication": {
   "enabled": true,
+  "autoFix": true,
   "pollSeconds": 30,
   "timeoutSeconds": 3600,
   "repositories": {
@@ -444,7 +446,7 @@ Solo con todos los PR fusionados y CI válidos se comprueba el respaldo remoto e
 
 ### Corregir en el mismo PR
 
-Un análisis externo, como SonarCloud, suele terminar después del workflow y queda fuera de `workflows` y `requiredChecks`. Mientras espera CI o tu merge, el controlador anota los checks no obligatorios en rojo con su nombre, detalle y enlace. Aparecen en `status`, `show` y `brief`, y se registran solo cuando cambian. No bloquean: tú decides si se corrigen o si fusionas igual.
+Un análisis externo, como SonarCloud, suele terminar después del workflow y queda fuera de `workflows` y `requiredChecks`. Mientras espera CI o tu merge, el controlador anota los checks no obligatorios en rojo con su nombre, detalle y enlace. Aparecen en `status`, `show` y `brief`, y se registran solo cuando cambian. No bloquean: tú decides si se corrigen o si fusionas igual. Antes, el harness intenta un [arreglo automático](#arreglo-automático).
 
 Con el PR abierto y el trabajo en `awaiting_ci`, `awaiting_merge` o bloqueado por esa espera (por ejemplo, CI fallido), se corrige sin abrir otro PR ni repetir `verify`, QA y aprobación. Hay dos orígenes, uno por vez:
 
@@ -473,6 +475,18 @@ En modo conversacional Claude ejecuta los dos primeros y tú solo respondes `sí
 Este camino no prueba la aplicación: la vista previa local sigue mostrando la versión anterior. Si el cambio altera un comportamiento que QA deba revisar, usa `feedback`.
 
 `corrections`, en `show` y `brief`, conserva qué se corrigió, desde y hasta qué commit, y quién lo confirmó. Si la subida se interrumpe o falla GitHub, `finalize <id>` la retoma sin otra confirmación. Si un hook de Git rechaza el contenido, corrígelo y repite `review-correction`: retira lo que no llegó al PR y conserva los cambios en disco. `feedback`, `recheck` y `sync` anulan una confirmación sin usar.
+
+#### Arreglo automático
+
+Si el CI obligatorio o un análisis externo queda en rojo, el cierre abre una sesión corta de Claude solo con esos avisos, corrige y sube el arreglo al mismo PR. Lo autorizas al aprobar la entrega: la revisión lo dice antes de que respondas. Son dos intentos como máximo por entrega.
+
+- **Qué puede hacer la sesión:** leer y editar una copia del commit publicado. No tiene terminal, red, MCP, hooks ni los ajustes del proyecto. Trata los avisos como datos, no como órdenes.
+- **Qué hace el controlador:** revisa el cambio, corre en el worktree las comprobaciones (`checks`) del repositorio y lo entrega como una corrección con `source: automatic`. El CI del PR sigue siendo obligatorio y tú sigues fusionando.
+- **Qué no toca:** avisos de seguridad, migraciones, acceso, pagos, mensajes, dependencias, CI ni configuración de análisis. Rechaza también un arreglo que salga de los archivos del PR, pase de 60 líneas u 8 archivos, silencie el aviso, quite o relaje pruebas, o que cambie pruebas para que pase el CI.
+
+Cuando no puede o no debe, el PR queda igual y te avisa: el motivo aparece en `status` y `show`, con una notificación de escritorio si el equipo tiene `notify-send`. Lo mismo ocurre si parece un falso positivo o si Claude no arranca, por ejemplo por la sesión vencida. Un análisis no obligatorio nunca bloquea la entrega. Si editas el worktree, subes commits o fusionas, el harness no interviene.
+
+Para apagarlo, pon `"autoFix": false` dentro de `publication` antes de iniciar el trabajo: la configuración de un trabajo en curso no se cambia. Los trabajos aprobados con una versión anterior no lo usan.
 
 Antes de añadir un análisis a `requiredChecks`, ten en cuenta que un check obligatorio en rojo también impide la limpieza después de fusionar, hasta que pase.
 

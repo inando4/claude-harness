@@ -44,8 +44,9 @@ def request(h, s, sid=None):
         h.runtime_module('synchronization').guard(h,s)
     h.preview_valid(s)
     prior = s.get('reviewRequest', {})
-    if prior.get('version') != s['approvedCandidate']:
-        s['reviewRequest'] = {'version': s['approvedCandidate'], 'token': secrets.token_hex(4), 'at': time.time()}
+    fixer = h.runtime_module('auto_fix'); fixes = fixer.enabled(h)
+    if prior.get('version') != s['approvedCandidate'] or prior.get('autoFix', False) != fixes:
+        s['reviewRequest'] = {'version': s['approvedCandidate'], 'autoFix': fixes, 'token': secrets.token_hex(4), 'at': time.time()}
         s.pop('userConsent', None)
         h.save(s, 'chat_review_requested')
     h.runtime_module('consent').shown(h, s['conversation']['sessionId'], 'delivery', s['id'], s['reviewRequest']['token'])
@@ -53,7 +54,7 @@ def request(h, s, sid=None):
             'reply': 'apruebo', 'code': 'APROBAR ' + s['reviewRequest']['token'],
             'lane': h.runtime_module('lane').brief(s), 'notRepeatedChecks': h.verification_module().not_repeated(s),
             'summary': h.runtime_module('lane').summary(h, s),
-            'scope': 'Documentación, PR, espera de CI y de tu merge, y limpieza posterior del trabajo; no fusiona los PR.'}
+            'scope': 'Documentación, PR, espera de CI y de tu merge, y limpieza posterior del trabajo; no fusiona los PR.' + fixer.scope(h)}
 
 
 def own_job(h, sid, field, token):
@@ -129,7 +130,7 @@ def accept(h, s):
               and c.get('token') == req.get('token') and c.get('version') == req.get('version')
               and c.get('at', 0) >= req.get('at', float('inf')), 'Falta confirmación explícita del usuario en esta conversación.')
     h.runtime_module('consent').verify(h, c['sessionId'], c.get('proof'), 'APROBAR ' + req['token'], ['apruebo'])
-    h.approve(s, c['version'], confirm=False)
+    h.approve(s, c['version'], confirm=False, fixes=req.get('autoFix', False))
 
 
 

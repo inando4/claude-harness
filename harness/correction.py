@@ -179,6 +179,7 @@ def view(s,value):
 def prepare(h,s):
     """Content to confirm now. An interrupted worktree correction is taken back first, keeping its edits."""
     record=h.pending_correction(s)
+    h.runtime_module('auto_fix').recover(h,s)
     if record:
         h.finalization_module().authorized(h,s)
         h.require(record['origin']=='worktree','Estos commits del PR ya se confirmaron y falta terminar de incorporarlos: ejecuta finalize '+s['id']+'.')
@@ -236,7 +237,7 @@ def approve(h,s):
 def deliver(h,s,value,confirmed):
     mod=h.publication_module();pub=s['publication'];history=s.setdefault('corrections',[])
     record={'id':f'C-{len(history)+1}','origin':value['origin'],'review':value['review'],'status':'publishing',
-            'confirmed':dict(confirmed,user=getpass.getuser()),'repos':{}}
+            'confirmed':{'user':getpass.getuser(),**confirmed},'repos':{}}
     for name,row in value['repos'].items():
         item=pub['repos'][name]
         part={'pr':row['pr']['number'],'from':row['from'],'to':None,'files':row['files'][:200],'fileCount':len(row['files'])}

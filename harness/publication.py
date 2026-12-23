@@ -59,6 +59,7 @@ def settings(h):
 def validate(h):
     cfg=settings(h)
     h.require(type(cfg.get('enabled',False)) is bool,'publication.enabled debe ser booleano.')
+    h.require(type(cfg.get('autoFix',True)) is bool,'publication.autoFix debe ser booleano.')
     if not cfg.get('enabled'):return
     roots=h.repository_roots()
     h.require(set(cfg.get('repositories',{}))==set(roots),'Configura publicación para cada repositorio.')

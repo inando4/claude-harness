@@ -273,6 +273,10 @@ def pull_requests(s):
     if s['stage'] not in DONE and any(v['redOptionalChecks'] for v in result.values()):
         value['notice'] = ('Hay checks no obligatorios en rojo. No impiden fusionar: el usuario decide si se corrigen en el mismo PR '
                            '(review-correction) o si fusiona igual.')
+    fixes = runtime_module('auto_fix').brief(s)
+    if fixes: value['autoFix'] = fixes
+    told = runtime_module('auto_fix').notice(s) if s['stage'] not in DONE else None
+    if told: value['notice'] = told
     waiting = [name for name, row in result.items() if row['state'] != 'merged']
     order = runtime_module('lane').merge_note(CoreContext(), waiting, lambda name: f"{name} ({result[name]['url']})") if s['stage'] not in DONE else None
     if order: value['mergeOrder'] = order
@@ -295,7 +299,7 @@ def diagnostic(s):
         published=pull_requests(s)
         if published:
             for name,row in published['pullRequests'].items():value['publication']['repositories'][name]['redOptionalChecks']=row['redOptionalChecks']
-            value['publication'].update({k:published[k] for k in ('mergeOrder','corrections','notice','recovery') if published.get(k)})
+            value['publication'].update({k:published[k] for k in ('mergeOrder','corrections','autoFix','notice','recovery') if published.get(k)})
         worker=s['publication'].get('worker')
         alive=bool(worker and worker.get('start') and process_identity(worker['pid'])==worker['start'])
         value['publication']['workerStatus']='running' if alive else 'stopped' if worker else 'unknown'
@@ -1246,7 +1250,7 @@ def qa_result(s, path):
 
 
 @in_job_environment
-def approve(s, supplied_version, confirm=True):
+def approve(s, supplied_version, confirm=True, fixes=False):
     require(s['stage'] == 'awaiting_human_approval', 'No hay una entrega pendiente de aprobación.')
     runtime_module('synchronization').guard(CoreContext(),s)
     require(supplied_version == s.get('approvedCandidate') == version(s), 'La versión cambió; vuelve a comprobar y pasar QA.')
@@ -1256,9 +1260,13 @@ def approve(s, supplied_version, confirm=True):
         require(sys.stdin.isatty(), 'La aprobación se ejecuta por el usuario en una terminal interactiva.')
         print(runtime_module('lane').summary(CoreContext(), s))
         if s.get('publication'):
-            print('Después de documentación: publicar PR, esperar CI satisfactorio y que fusiones todos los PR, y después retirar previews, clon, worktrees y ramas locales del trabajo.')
+            print('Después de documentación: publicar PR, esperar CI satisfactorio y que fusiones todos los PR, y después retirar previews, clon, worktrees y ramas locales del trabajo.' + runtime_module('auto_fix').scope(CoreContext()))
+            fixes = runtime_module('auto_fix').enabled(CoreContext())
         require(input(f'Escribe APROBAR {s["id"]} para aprobar esta versión: ') == 'APROBAR ' + s['id'], 'No aprobado.')
     s['approval'] = {'version': supplied_version, 'at': time.time()}
+    # Only what the user read before approving; older approvals never gain it.
+    if fixes: s['approval']['autoFix'] = True
+    s.pop('autoFix', None)
     s['stage'] = 'documenting'
     if s.get('publication'):s['approvalEvidence']=publication_module().evidence(CoreContext(),s)
     save(s, 'human_approved')
@@ -1345,6 +1353,7 @@ def reopen_publication(s):
             require(state == 'merged' or pub['phase'] == 'publishing' or head == item['publishedCommit'],
                     'El PR de '+name+' tiene commits que este trabajo no incluye y su próxima publicación no podría subir. '
                     'Decide primero si se aceptan, con review-correction '+s['id']+'.')
+    runtime_module('auto_fix').recover(CoreContext(), s)
     close_corrections(s)
     pub.update(handoff=False, phase='prepared')
     for item in pub['repos'].values():
@@ -1705,6 +1714,8 @@ def main():
     patience = 60 if a.command in {'review-correction', 'accept-correction', 'approve-correction'} else 0
     with lock('job-' + jobdir(a.job).name, blocking=False, wait=patience):
         s = load(a.job)
+        # A closure that stopped while writing its own fix leaves the worktree as published first.
+        if s.get('autoFix'): runtime_module('auto_fix').recover(CoreContext(), s)
         if getattr(a, 'unchanged', None): runtime_module('doc_map').explain(CoreContext(), s, a.unchanged)
         if a.command == 'show': print(json.dumps(diagnostic(s), indent=2, ensure_ascii=False))
         elif a.command == 'brief': print(json.dumps(brief(s), indent=2, ensure_ascii=False))
