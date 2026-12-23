@@ -1,6 +1,6 @@
 # Limitaciones y pendientes conocidos
 
-Estado de la distribución pública: 22 de diciembre de 2026. Esta lista registra trabajo pendiente; no implica que las correcciones estén implementadas ni autoriza cambios en instalaciones existentes.
+Estado de la distribución pública: 23 de diciembre de 2026. Esta lista registra trabajo pendiente; no implica que las correcciones estén implementadas ni autoriza cambios en instalaciones existentes.
 
 ## Compatibilidad
 
@@ -37,6 +37,14 @@ Estado de la distribución pública: 22 de diciembre de 2026. Esta lista registr
    - Un proyecto que sirve la interfaz desde la raíz de un único repositorio necesita declarar `fastLane.paths`.
    - Un servicio que arranca en frío y nunca llega a escuchar tarda hasta diez minutos en darse por fallido.
    - El tiempo ahorrado está pendiente de medirse en trabajos reales.
+9. **Mapa de documentación.** Relaciona archivos con documentos; no entiende el contenido. Límites conocidos:
+   - Comprueba que un documento cambió o tiene un motivo, no que lo escrito sea correcto ni que el motivo sea bueno. Lo cubre tu revisión del PR.
+   - Lo que no se ve en los archivos (se resolvió un pendiente, cambió una cifra del índice) queda a juicio del agente y puede olvidarse.
+   - Un mapa recién propuesto suele cubrir solo una parte del código: mientras haya archivos sin regla, el documentalista se sigue llamando para mirarlos. Se reduce añadiendo reglas o `ignore`.
+   - Cambiar el mapa exige repetir `setup --validate`, que con PostgreSQL restaura el backup otra vez.
+   - Una corrección en un PR publicado no vuelve a aplicar el mapa.
+   - El texto del PR se escribe al crearlo: si el trabajo vuelve a implementación, conserva la lista anterior.
+   - El objetivo de unos cinco minutos por documentación está pendiente de medirse en trabajos reales.
 
 ## Validación y evolución
 

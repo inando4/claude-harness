@@ -332,9 +332,10 @@ def compared(compare,path,before,after):
 
 def collect(h,s,limits):
     rows=[];bases=h.repositories_module().bases(h,s);compare=h.runtime_module('backend_change')
+    mapped=h.runtime_module('doc_map').described(h) if h.config().get('documentation') else lambda repo,path:False
     for name,tree in h.repository_roots(s).items():
         for row in h.repositories_module().changes(h,s,name):
-            documentation=h.documentation_path(row['path'])
+            documentation=h.documentation_path(row['path']) or mapped(name,row['path'])
             rows.append(dict(row,repo=name,documentation=documentation,**({} if documentation else content(h,tree,bases[name],row,compare if ordinary(limits,dict(row,repo=name)) else None))))
     return rows
 

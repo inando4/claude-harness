@@ -42,6 +42,8 @@ Abre **una sesión nueva de Claude Code en el proyecto destino** y escribe:
 
 Claude revisa el stack y configura comandos de tests, builds, servicios, informes y conexión local. Si usa PostgreSQL, necesitará la ruta de un backup autorizado y anonimizado, además de una cuenta sintética para QA. El harness no extrae datos de producción. La validación de setup no sustituye las pruebas y el QA de cada funcionalidad.
 
+Setup también te propone un **mapa de documentación**: «si cambia esto, se actualiza este documento». Parte de tus documentos y no los reorganiza ni los reescribe. Después, cada trabajo sabe qué documentos tocan y ninguno se queda sin revisar. Es opcional.
+
 ## Implementar una spec
 
 1. Crea `specs/Draft/mi-feature.md` desde `specs/plantilla-spec.md` y completa sus criterios. Empieza en **borrador**.
@@ -63,7 +65,7 @@ Para un ajuste pequeño no hace falta escribir una spec. En una sesión nueva:
 /harness fast En la lista de clientes, el botón Guardar no se ve en el celular
 ```
 
-Ese mensaje es la autorización. El controlador, no Claude, decide con el cambio real si basta el **carril rápido**: toca la interfaz, el backend o los dos, hasta 150 líneas de producto en total, sin migraciones, sin zonas sensibles como sesión, pagos, mensajes automáticos, consultas masivas o dependencias, y sin quitar ni cambiar nada de la API que ya existe. En ese carril el QA se limita a lo que cambió: las pantallas, en escritorio y teléfono, o llamadas reales a la API si solo cambió el backend. Si hay dos PR, el resumen te dice cuál fusionar primero. Si algo no cumple, el trabajo sigue por el carril completo, sin empezar de nuevo. Tu revisión, el CI y tu merge no cambian. Si un documento existente describe lo que cambió, también se actualiza antes del PR. Tus palabras quedan en tu equipo: al PR solo llega un título corto.
+Ese mensaje es la autorización. El controlador, no Claude, decide con el cambio real si basta el **carril rápido**: toca la interfaz, el backend o los dos, hasta 150 líneas de producto en total, sin migraciones, sin zonas sensibles como sesión, pagos, mensajes automáticos, consultas masivas o dependencias, y sin quitar ni cambiar nada de la API que ya existe. En ese carril el QA se limita a lo que cambió: las pantallas, en escritorio y teléfono, o llamadas reales a la API si solo cambió el backend. Si hay dos PR, el resumen te dice cuál fusionar primero. Si algo no cumple, el trabajo sigue por el carril completo, sin empezar de nuevo. Tu revisión, el CI y tu merge no cambian. Los documentos que toque el cambio también se actualizan antes del PR. Tus palabras quedan en tu equipo: al PR solo llega un título corto.
 
 `/harness full specs/Ready/mi-feature.md` pide el carril completo desde el inicio.
 

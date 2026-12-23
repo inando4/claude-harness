@@ -126,6 +126,7 @@ class FastLaneRunTests(unittest.TestCase):
         path.write_text(json.dumps(dict(json.loads(path.read_text()),needsConfiguration=False,requiredTools=['python3'],setup=[],build=[],checks=[check('backend'),check('frontend')],
             testReports={repo:{'repo':repo,'glob':'.harness/reports/junit.xml'} for repo in ('backend','frontend')},
             primaryRepository='backend',repositories={'backend':{'path':'.'},'frontend':{'path':'../frontend'}},
+            documentation={'rules':[{'when':['src/**'],'update':['docs/guide.md'],'why':'The guide lists the fields'}]},
             services=[service('api','backend'),service('web','frontend',env={'API_URL':'${URL_API}'})],previewService='web',
             publication={'enabled':True,'pollSeconds':5,'timeoutSeconds':60,'repositories':{'backend':dict(policy,disposablePaths=policy['disposablePaths']+['harness/__pycache__']),'frontend':policy}})))
 
@@ -283,8 +284,11 @@ class FastLaneRunTests(unittest.TestCase):
         body=urllib.request.urlopen(value['url']).read().decode();self.assertIn('<p>Total</p>',body);self.assertIn('"total": 0',body)
         self.cli('qa-result',job,self.inspect(job,captures={'desktop':['desk.png'],'phone':['phone.png']}));summary=self.approve(job,THIRD)
         for text in ('Carril rápido. Cambia la interfaz y el backend: 3 líneas','- backend/src/orders.py','Fusiona primero el PR de backend y después el de frontend'):self.assertIn(text,summary)
-        out=self.cli('finish',job);self.assertRegex(out,'Fusiona primero el PR de backend .*/pull/1. y después el de frontend .*/pull/2');self.wait(job,'awaiting_merge')
-        self.assertEqual([v['repo'] for v in self.pulls()],['owner/backend','owner/frontend']);self.assertRegex(self.brief(job)['publication']['mergeOrder'],'^Fusiona primero el PR de backend .*/pull/1')
+        # The map asks for the guide: finish says so, a reason is enough, and only the PR of its repository mentions it.
+        self.assertEqual([v['document'] for v in value['documentation']['documents'] if v['status']=='pending'],['backend/docs/guide.md'])
+        self.assertRegex(self.cli('finish',job,code=2),r'backend/docs/guide\.md, por backend/src/orders\.py')
+        out=self.cli('finish',job,'--unchanged','backend/docs/guide.md','La guía no detalla los campos');self.assertRegex(out,'Fusiona primero el PR de backend .*/pull/1. y después el de frontend .*/pull/2');self.wait(job,'awaiting_merge')
+        self.assertEqual([(v['repo'],'- docs/guide.md: sin cambios; La guía no detalla los campos' in v['body'],'guide' in v['body']) for v in self.pulls()],[('owner/backend',True,True),('owner/frontend',False,False)]);self.assertRegex(self.brief(job)['publication']['mergeOrder'],'^Fusiona primero el PR de backend .*/pull/1')
         self.assertTrue(all('Carril rápido.' in v['body'] for v in self.pulls()));self.merge(job);self.wait(job,'completed');self.assertNotIn('mergeOrder',json.loads(self.cli('show',job))['publication'])
 
 
