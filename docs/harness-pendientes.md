@@ -1,6 +1,6 @@
 # Limitaciones y pendientes conocidos
 
-Estado de la distribución pública: 21 de diciembre de 2026. Esta lista registra trabajo pendiente; no implica que las correcciones estén implementadas ni autoriza cambios en instalaciones existentes.
+Estado de la distribución pública: 22 de diciembre de 2026. Esta lista registra trabajo pendiente; no implica que las correcciones estén implementadas ni autoriza cambios en instalaciones existentes.
 
 ## Compatibilidad
 
@@ -25,6 +25,13 @@ Estado de la distribución pública: 21 de diciembre de 2026. Esta lista registr
    - La vista previa local no se reconstruye con la corrección.
    - Un check obligatorio que quede en rojo después de fusionar impide la limpieza hasta que pase.
 7. **Registro de eventos.** Las consultas de CI y PR escriben un evento cada vez, aunque nada cambie. Solo los checks no obligatorios se registran por cambio.
+8. **Carril rápido.** El controlador mide rutas, líneas, zonas sensibles y señales de sesión o permisos en el código; no entiende el comportamiento. Límites conocidos:
+   - Un cambio de pocas líneas en un componente compartido puede afectar a muchas pantallas y seguir en el rápido. Lo cubren el QA independiente, que puede subirlo de carril, el CI y tu revisión.
+   - Una palabra sensible en una ruta basta para el completo, aunque el cambio sea inocuo; también en los tests.
+   - El texto del PR se escribe al crearlo. Si el trabajo vuelve a implementación con el PR abierto y pasa al completo, el PR conserva el texto anterior; `show` tiene el vigente.
+   - Un proyecto que sirve la interfaz desde la raíz de un único repositorio necesita declarar `fastLane.paths`.
+   - Un servicio que arranca en frío y nunca llega a escuchar tarda hasta diez minutos en darse por fallido.
+   - El tiempo ahorrado está pendiente de medirse en trabajos reales.
 
 ## Validación y evolución
 

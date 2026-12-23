@@ -132,6 +132,7 @@ def validate_config():
     require(names and len(set(names)) == len(names), 'Declara servicios con nombres únicos.')
     require(all(re.fullmatch(r'[a-z][a-z0-9_]*', n) for n in names), 'Nombre de servicio inválido.')
     require(cfg.get('previewService', names[0]) in names, 'previewService debe ser uno de los servicios.')
+    if 'fastLane' in cfg:runtime_module('lane').validate(CoreContext())
 
 
 def controller_version():
@@ -235,6 +236,7 @@ def step_event(s, identifier, status, reason, duration):
 
 
 def spec_paths(s):
+    if s.get('request'): return [str(runtime_module('request').document(CoreContext(), s))]
     # Approved inputs may already be in specs/Done inside the worktree.
     return [s.get('specStatusInputs',{}).get(p,{}).get('stagedPath',p) for p in s.get('specs',[])]
 
@@ -683,7 +685,9 @@ def prepare(a):
         p = runtime_module('spec_layout').resolve(CoreContext(), value)
         require(p.is_relative_to(ROOT) and p.is_file(), 'Spec fuera del proyecto o inexistente.')
         specs.append(str(p.relative_to(ROOT)))
-    runtime_module('spec_readiness').require_all(CoreContext(), specs)
+    # The user's own message authorizes a request; only start can bring one.
+    request = getattr(a, 'request', None)
+    if not request: runtime_module('spec_readiness').require_all(CoreContext(), specs)
     run(['git', 'check-ref-format', '--branch', a.branch])
     if config().get('publication',{}).get('enabled'):github_module().setup(CoreContext())
     if has_database():
@@ -691,7 +695,7 @@ def prepare(a):
     require(shutil.which('graphify'), 'Graphify no está instalado.')
     key = uuid.uuid4().hex[:12]
     with lock():
-        spec_readiness = runtime_module('spec_readiness').require_all(CoreContext(), specs)
+        spec_readiness = {} if request else runtime_module('spec_readiness').require_all(CoreContext(), specs)
         require(not jobdir(a.job).exists(), 'El ID ya existe. Conserva el trabajo o elige otro ID.')
         active = [json.loads(p.read_text()) for p in (STORE / 'runs').glob('*/state.json')]
         if getattr(a, 'session_id', None):
@@ -726,10 +730,12 @@ def prepare(a):
              'ports': ports, 'httpPort': ports[config().get('previewService', next(iter(ports)))], 'cycles': 0,
              'configVersion': hashlib.sha256(json.dumps(config(), sort_keys=True).encode()).hexdigest(),
              'stateVersion': 2, 'specReadiness': spec_readiness,
+             'lane': runtime_module('lane').initial(getattr(a, 'full', False), runtime_module('lane').rules(CoreContext())['blocked']),
              'testAccount': a.test_account, 'sessionId': str(uuid.uuid4())}
         if getattr(a, 'session_id', None):
             s['sessionId'] = a.session_id
             s['conversation'] = {'sessionId': a.session_id, 'mode': 'inline', 'owned': False}
+        if request: s['request'] = request
         started = time.time()
         if s.get('conversation'):
             hook = json.loads((STORE/'conversations'/s['sessionId']/'hook.json').read_text())
@@ -771,6 +777,9 @@ def prepare(a):
         if config().get('publication',{}).get('enabled'):
             publication_module().capture(CoreContext(),s)
             runtime_module('synchronization').initialize(CoreContext(),s)
+        else:
+            s['overlays'] = {name: publication_module().overlays(CoreContext(), repository_root(s, name), commit)
+                             for name, commit in repositories_module().bases(CoreContext(), s).items()}
         runtime_module('spec_readiness').verify_copy(CoreContext(),s)
         runtime_module('spec_status').capture(CoreContext(),s)
         setup_module().capture_job_preflight(CoreContext(), s, getattr(a, 'test_preflight', None))
@@ -907,6 +916,22 @@ def prune_previews(s):
             save(s,'preview_invalidated_'+service['name'])
 
 
+COLD_START_SECONDS = 600
+
+
+def wait_healthy(s, service, process, cold):
+    """A cold service compiles before it listens; from then on it gets the usual time. A dead one fails at once."""
+    def poll(seconds, until=lambda: False):
+        for _ in range(seconds):
+            if health_ok(s, service, process): return True
+            if until(): break
+            time.sleep(1)
+        return False
+    if cold and poll(COLD_START_SECONDS, lambda: group_owns_listener(process['pid'], service['port'])): return
+    require(poll(config().get('previewTimeoutSeconds', 90)),
+            'El servicio no quedó saludable: '+service['name']+(' (arranque en frío)' if cold else '')+'. Log: '+process['log'])
+
+
 def preview(s):
     prune_previews(s)
     s.setdefault('previews',{})
@@ -926,11 +951,9 @@ def preview(s):
             state={'pid':p.pid,'start':process_identity(p.pid),'artifactsVersion':artifacts,'serviceVersion':signature,'log':str(log)}
             s['previews'][name]=state
             save(s,'preview_started_'+name)
-            for _ in range(config().get('previewTimeoutSeconds',90)):
-                if health_ok(s,service,state):break
-                time.sleep(1)
-            else:raise Blocked('El servicio no quedó saludable: '+name)
-            step_event(s,'preview-'+name,'passed','servicio iniciado',time.monotonic()-started)
+            cold=verification_module().cold(CoreContext(),s,service)
+            wait_healthy(s,service,state,cold)
+            step_event(s,'preview-'+name,'passed','servicio iniciado en frío: su suite no se repitió' if cold else 'servicio iniciado',time.monotonic()-started)
     except Exception:
         stop_preview(s)
         save(s,'preview_failed_stopped')
@@ -973,6 +996,7 @@ def verify(s, force=False):
         before = job_fingerprint(s)
         d = jobdir(s['id'])
         prune_previews(s)
+        runtime_module('lane').decide(CoreContext(),s)
         s['tests'] = adapter_call('checks', s)
         if config()['adapter']=='adapters/commands.py':
             verification_module().validate_receipts(CoreContext(),s)
@@ -1058,14 +1082,25 @@ def qa_start(s):
     s.pop('reviewRequest', None)
     s.pop('userConsent', None)
     s['qaVersion'] = version(s)
+    s['qaStartedAt'] = time.time()
     runtime_module('qa_context').capture(CoreContext(), s)
     s['stage'] = 'qa'
     save(s, 'qa_started')
     print('Versión de QA:', s['qaVersion'])
+    print('Carril:', 'rápido' if runtime_module('lane').fast(s) else 'completo')
 
 
 def release_browser(s):
     runtime_module('browser_mcp').ensure_released(CoreContext(),s)
+
+
+def criteria_ids(s):
+    text = '\n'.join((Path(p) if s.get('request') else safe_path(repository_root(s), p)).read_text() for p in spec_paths(s))
+    return list(dict.fromkeys(re.findall(r'^-\s+(AC-[0-9]+):', text, re.M)))
+
+
+def report_example(s):
+    return 'harness/qa-report-fast.example.json' if runtime_module('lane').fast(s) else 'harness/qa-report.example.json'
 
 
 def report_errors(report, s):
@@ -1077,15 +1112,17 @@ def report_errors(report, s):
     check(bool(s.get('qaVersion')) and report.get('version') == s.get('qaVersion'), 'Reporte de otra versión; usa qaVersion tras qa-start.')
     check(isinstance(report.get('status'), str) and report.get('status') in {'pass', 'fail', 'blocked'}, 'status debe ser pass, fail o blocked (no passed).')
     check(isinstance(report.get('findings'), list), 'findings debe ser una lista de hallazgos pendientes.')
+    bounded = runtime_module('lane').fast(s)
+    if bounded: errors += runtime_module('lane').report_errors(CoreContext(), s, report, criteria_ids(s))
     if report.get('status') != 'pass': return errors
     check(report.get('findings') == [], 'No puede pasar QA con hallazgos pendientes.')
     check(report.get('browser') == 'chrome' and report.get('headed') is True, 'QA requiere Google Chrome visible.')
     criteria = report.get('criteria', [])
     check(isinstance(criteria, list) and bool(criteria) and all(isinstance(c, dict) and c.get('status') == 'pass' and c.get('evidence') for c in criteria),
           'Cada criterio requiere status pass y evidencia.')
-    check((not has_database() or report.get('migrationVerified') is True) and report.get('visualInspection') is True,
+    check((bounded or not has_database() or report.get('migrationVerified') is True) and report.get('visualInspection') is True,
           'Falta validación de migraciones o inspección visual.')
-    check(bool(report.get('integration')) and bool(report.get('e2e')), 'Falta evidencia de integración/E2E.')
+    check(bounded or bool(report.get('integration')) and bool(report.get('e2e')), 'Falta evidencia de integración/E2E.')
     evidence = report.get('artifacts', [])
     check(isinstance(evidence, list) and bool(evidence) and all(isinstance(v, str) for v in evidence), 'artifacts debe listar rutas de evidencia.')
     if not isinstance(evidence, list): evidence = []
@@ -1094,10 +1131,11 @@ def report_errors(report, s):
     check(exploration.get('tool') == 'playwright-mcp' and bool(exploration.get('scenarios')) and bool(exploration.get('evidence')), 'Falta exploración con Playwright MCP.')
     repeatable = report.get('repeatableE2E', {})
     if not isinstance(repeatable, dict): repeatable = {}
-    check(repeatable.get('framework') == 'playwright' and bool(repeatable.get('runner')) and bool(repeatable.get('command')) and bool(repeatable.get('testFiles')) and
+    omitted = bounded and 'repeatableE2E' not in report
+    check(omitted or repeatable.get('framework') == 'playwright' and bool(repeatable.get('runner')) and bool(repeatable.get('command')) and bool(repeatable.get('testFiles')) and
           type(repeatable.get('exitCode')) is int and repeatable['exitCode'] == 0 and type(repeatable.get('passed')) is int and repeatable['passed'] > 0 and bool(repeatable.get('report')),
-          'Faltan tests E2E repetibles de Playwright ejecutados con éxito.')
-    check(isinstance(exploration.get('evidence'), list) and all(name in evidence for name in exploration['evidence']) and repeatable.get('report') in evidence,
+          'Faltan tests E2E repetibles de Playwright ejecutados con éxito.' + (' En el carril rápido son opcionales: quita repeatableE2E si no los ejecutaste.' if bounded else ''))
+    check(isinstance(exploration.get('evidence'), list) and all(name in evidence for name in exploration['evidence']) and (omitted or repeatable.get('report') in evidence),
           'Las evidencias MCP y el informe CLI deben aparecer en artifacts.')
     for name in evidence:
         if not isinstance(name, str): continue
@@ -1113,17 +1151,16 @@ def validate_report(report, s):
 
 def qa_template(s):
     require(s['stage'] == 'qa' and s.get('qaVersion'), 'Ejecuta qa-start antes de preparar el reporte.')
-    path = jobdir(s['id']) / 'artifacts' / ('qa-report-' + s['qaVersion'] + '.json')
+    # Another name per lane: escalating during a review must not keep the short form.
+    path = jobdir(s['id']) / 'artifacts' / ('qa-report-' + s['qaVersion'] + ('-fast' if runtime_module('lane').fast(s) else '') + '.json')
     if not path.exists():
-        report = json.loads((ROOT / 'harness/qa-report.example.json').read_text())
+        report = json.loads((ROOT / report_example(s)).read_text())
         report['version'] = s['qaVersion']
         report['job'] = s['id']
-        ids = []
-        for relative in s.get('specs', []):
-            actual=s.get('specStatusInputs',{}).get(relative,{}).get('stagedPath',relative)
-            text = safe_path(repository_root(s), actual).read_text()
-            ids.extend(re.findall(r'^-\s+(AC-[0-9]+):', text, re.M))
-        if ids: report['criteria'] = [{'id': v, 'status': 'pending', 'evidence': ''} for v in dict.fromkeys(ids)]
+        ids = criteria_ids(s)
+        if ids: report['criteria'] = [{'id': v, 'status': 'pending', 'evidence': ''} for v in ids]
+        skipped = verification_module().not_repeated(s)
+        if skipped: report['notRepeatedChecks'] = skipped
         atomic(path, report)
     print(str(path))
 
@@ -1132,6 +1169,8 @@ def brief(s):
     cfg=config()
     value={k:s.get(k) for k in ('id','stage','worktrees','worktree','specs','qaVersion','approvedCandidate','testAccount','ports','url','cycles')}
     value['specs']=spec_paths(s)
+    value['internalSpec']=bool(s.get('request'))
+    value['lane']=runtime_module('lane').brief(s,files=True)
     value['execution']=runtime_module('execution').observed(s)
     value['synchronization']=runtime_module('synchronization').brief(s)
     value['cycleLimit']=s.get('maxCycles',cfg['maxCorrectionCycles'])
@@ -1143,15 +1182,16 @@ def brief(s):
     value['scopeDecisions']=s.get('scopeDecisions',[])
     value['publication']=pull_requests(s)
     value['specCompletion']=s.get('specCompletion')
-    value['bases']={n:v.get('base') for n,v in s.get('repositories',{}).items()}
+    value['bases']=repositories_module().bases(CoreContext(),s) if s.get('repositories') else {}
     value['checks']={k:{f:v.get(f) for f in ('status','summary','attempt')} for k,v in s.get('receipts',{}).items()}
+    value['notRepeatedChecks']=verification_module().not_repeated(s)
     value['checkPlan']=[{k:step[k] for k in ('id','repo','cwd','command','reports') if k in step}
                         for step in cfg.get('checks',[])]
     value['testReports']=cfg.get('testReports',{})
     value['qaFindings']=[{k:v[k] for k in ('id','severity','criteria','title','files') if k in v}
                          for v in s.get('qa',{}).get('findings',[]) if isinstance(v,dict)]
     value['qaReport']=str(jobdir(s['id'])/'qa.json') if s.get('qa') else None
-    value['qaReportTemplate']='harness/qa-report.example.json'
+    value['qaReportTemplate']=report_example(s)
     value['artifacts']=str(jobdir(s['id'])/'artifacts')
     value['suites']={k:{f:v.get(f) for f in ('enabled','repo','cwd','testDir','runner','command','report')} for k in ('e2e','apiE2E') if isinstance((v:=cfg.get(k)),dict)}
     value['qaReferences']=setup_module().qa_references(CoreContext(),s)
@@ -1180,6 +1220,7 @@ def qa_result(s, path):
         s['productBaseline'] = job_fingerprint(s, product_only=True)
     else:
         if report['status']=='fail': s['cycles'] += 1
+        runtime_module('lane').judge(s, report)
         s['stage'] = ('paused' if s['cycles'] >= s.get('maxCycles', config()['maxCorrectionCycles'])
                       else 'blocked' if report['status'] == 'blocked' else 'implementing')
     atomic(jobdir(s['id']) / 'qa.json', report)
@@ -1197,6 +1238,7 @@ def approve(s, supplied_version, confirm=True):
     if s.get('publication'):publication_module().index_ready(CoreContext(),s)
     if confirm:
         require(sys.stdin.isatty(), 'La aprobación se ejecuta por el usuario en una terminal interactiva.')
+        print(runtime_module('lane').summary(CoreContext(), s))
         if s.get('publication'):
             print('Después de documentación: publicar PR, esperar CI satisfactorio y que fusiones todos los PR, y después retirar previews, clon, worktrees y ramas locales del trabajo.')
         require(input(f'Escribe APROBAR {s["id"]} para aprobar esta versión: ') == 'APROBAR ' + s['id'], 'No aprobado.')
@@ -1261,8 +1303,9 @@ def finish(s):
 
 
 def public(s):
-    return {k: s.get(k) for k in ('id', 'stage', 'branch', 'worktree', 'worktrees', 'repositories', 'specs', 'url', 'database',
-            'dbPort', 'ports', 'schema', 'snapshotSha256', 'testAccount', 'cycles', 'specCompletion', 'approvedCandidate', 'sessionId', 'backgroundId', 'conversation')}
+    value = {k: s.get(k) for k in ('id', 'stage', 'branch', 'worktree', 'worktrees', 'repositories', 'specs', 'url', 'database',
+             'dbPort', 'ports', 'schema', 'snapshotSha256', 'testAccount', 'cycles', 'specCompletion', 'approvedCandidate', 'sessionId', 'backgroundId', 'conversation')}
+    return dict(value, lane=runtime_module('lane').brief(s))
 
 
 def close_corrections(s):
@@ -1415,7 +1458,7 @@ def launch_native(s, background):
     cfg = {'mcpServers': {'playwright': {'command': 'python3', 'args': [str(ROOT/'harness/browser_mcp.py')]}}}
     atomic(d / 'mcp.json', cfg)
     # Hooks/global plugins are not inherited; the workflow lives in the worktree.
-    argv = ['claude', '--model', 'claude-opus-5', '--effort', 'xhigh',
+    argv = ['claude', '--model', 'claude-opus-5-6', '--effort', 'xhigh',
             '--setting-sources', 'project', '--strict-mcp-config',
             '--mcp-config', str(d / 'mcp.json'), '--permission-mode', 'manual',
             '--settings', str(ROOT / 'harness/claude-settings.json')]
@@ -1442,7 +1485,7 @@ def launch_native(s, background):
             env.pop(key)
     env['CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'] = '1'
     env['CLAUDE_CODE_EFFORT_LEVEL'] = 'xhigh'
-    env['CLAUDE_CODE_SUBAGENT_MODEL'] = 'claude-opus-5'
+    env['CLAUDE_CODE_SUBAGENT_MODEL'] = 'claude-opus-5-6'
     was_launched = s.get('launched', False)
     s['launched'] = True
     save(s, 'native_session_launch_requested')
@@ -1539,7 +1582,11 @@ def main():
     p = sub.add_parser('spec-organize', help='Planificar la organización Draft/Ready/Done de specs existentes.')
     p.add_argument('--apply', action='store_true', help='Aplicar el plan con respaldo, sin trabajos activos.')
     p = sub.add_parser('start', help='Preparar una spec autorizada usando setup local, con ID y rama automáticos.')
-    p.add_argument('spec', nargs='+')
+    p.add_argument('spec', nargs='*')
+    p.add_argument('--request', action='store_true', help='Empezar con el pedido que el usuario escribió en el chat con /harness fast, sin spec.')
+    p.add_argument('--title', help='Con --request: resumen breve para la rama y el PR, sin copiar el pedido.')
+    p.add_argument('--clarification', action='append', help='Con --request: respuesta del usuario a una duda; se marca como escrita por Claude.')
+    p.add_argument('--full', action='store_true', help='El usuario pidió el carril completo desde el inicio.')
     p.add_argument('--job')
     p.add_argument('--branch')
     p.add_argument('--base', default='HEAD')
@@ -1554,7 +1601,7 @@ def main():
     p.add_argument('--schema')
     p.add_argument('--safe-snapshot', action='store_true')
     p.add_argument('--test-account', help='Identificador de cuenta sintética; nunca contraseña.')
-    for name in ('show', 'brief', 'review', 'accept-review', 'recover', 'accept-recovery', 'metrics', 'qa-template', 'qa-checkpoint', 'qa-check', 'verify', 'recheck', 'graph', 'qa-start', 'qa-result', 'approve', 'review-correction', 'accept-correction', 'approve-correction', 'finish', 'feedback', 'launch', 'cancel', 'stop', 'reset-db', 'cleanup', 'extend', 'decision', 'repair-flyway-network', 'finalize', 'resume-runtime', 'sync'):
+    for name in ('show', 'brief', 'review', 'accept-review', 'recover', 'accept-recovery', 'metrics', 'qa-template', 'qa-checkpoint', 'qa-check', 'verify', 'recheck', 'graph', 'qa-start', 'qa-result', 'approve', 'review-correction', 'accept-correction', 'approve-correction', 'finish', 'feedback', 'launch', 'cancel', 'stop', 'reset-db', 'cleanup', 'extend', 'decision', 'repair-flyway-network', 'finalize', 'resume-runtime', 'sync', 'lane'):
         p = sub.add_parser(name)
         p.add_argument('job')
         if name in {'review', 'recover', 'accept-recovery'}: p.add_argument('--session-id', required=True)
@@ -1566,6 +1613,9 @@ def main():
         if name == 'approve': p.add_argument('--version', required=True)
         if name == 'feedback': p.add_argument('message')
         if name == 'decision': p.add_argument('text')
+        if name == 'lane':
+            p.add_argument('target', metavar='full', help='Solo se puede pasar al carril completo.')
+            p.add_argument('motive', metavar='motivo')
         if name == 'launch': p.add_argument('--background', action='store_true')
         if name == 'extend': p.add_argument('--cycles', type=int, required=True)
     a = parser.parse_args()
@@ -1642,6 +1692,9 @@ def main():
             print(json.dumps({'job': s['id'], 'stage': s['stage'], 'publication': pull_requests(s)}, ensure_ascii=False))
         elif a.command == 'feedback': feedback(s, a.message)
         elif a.command == 'decision': decision(s, a.text)
+        elif a.command == 'lane':
+            runtime_module('lane').escalate(CoreContext(), s, a.target, a.motive)
+            print(json.dumps({'job': s['id'], 'stage': s['stage'], 'lane': runtime_module('lane').brief(s)}, indent=2, ensure_ascii=False))
         elif a.command == 'reset-db': reset_db(s)
         elif a.command == 'resume-runtime': resume_runtime(s)
         elif a.command == 'sync':

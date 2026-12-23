@@ -1,0 +1,30 @@
+{
+  "version": "REEMPLAZAR_CON_QA_VERSION",
+  "lane": "fast",
+  "status": "blocked",
+  "browser": "chrome",
+  "headed": true,
+  "visualInspection": false,
+  "criteria": [
+    {
+      "id": "AC-1",
+      "status": "pending",
+      "evidence": ""
+    }
+  ],
+  "exploration": {
+    "tool": "playwright-mcp",
+    "scenarios": [],
+    "evidence": []
+  },
+  "captures": {
+    "desktop": [],
+    "phone": []
+  },
+  "artifacts": [],
+  "findings": [],
+  "observations": [],
+  "limitations": [
+    "Plantilla: no es evidencia de una ejecución real."
+  ]
+}

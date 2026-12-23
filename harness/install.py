@@ -10,7 +10,7 @@ import shlex
 
 BUNDLE = Path(__file__).resolve().parent
 PRESETS = ('auto', 'web-no-db', 'node-postgres', 'sistema-juridico')
-REFERENCE = '\n## Harness de Claude\n\nFlujo opcional por trabajo: [guía y configuración](docs/harness-claude-spec.md). Empieza con `/harness setup`, autoriza la spec con `/harness ready specs/Draft/mi-feature.md` y luego inicia `/harness specs/Ready/mi-feature.md`; no ejecutarlo automáticamente.\n'
+REFERENCE = '\n## Harness de Claude\n\nFlujo opcional por trabajo: [guía y configuración](docs/harness-claude-spec.md). Empieza con `/harness setup`, autoriza la spec con `/harness ready specs/Draft/mi-feature.md` y luego inicia `/harness specs/Ready/mi-feature.md`. Un cambio pequeño de interfaz no necesita spec: `/harness fast <pedido>`. No ejecutarlo automáticamente.\n'
 SPEC_POLICY = ('\n## Autorización de specs\n\n'
                'Toda spec nueva empieza con `Estado: borrador`, incluida la creada desde una plantilla. '
                'Completarla o revisarla no permite marcarla lista. Antes de iniciar un trabajo, solo el '
@@ -37,8 +37,11 @@ def conversation_settings(target):
                  'Edit(**/harness/conversation.py)', 'Write(**/harness/conversation.py)',
                  'Edit(**/harness/spec_readiness.py)', 'Write(**/harness/spec_readiness.py)',
                  'Edit(**/harness/correction.py)', 'Write(**/harness/correction.py)',
+                 'Edit(**/harness/request.py)', 'Write(**/harness/request.py)',
+                 'Edit(**/harness/lane.py)', 'Write(**/harness/lane.py)',
                  'Edit(**/state.json)', 'Write(**/state.json)',
                  'Edit(**/correction-consent.json)', 'Write(**/correction-consent.json)',
+                 'Bash(*.harness/conversations*)', 'Edit(**/.harness/conversations/**)', 'Write(**/.harness/conversations/**)',
                  'Read(**/secrets.json)', 'Read(**/.env*)'):
         if rule not in deny: deny.append(rule)
     return (json.dumps(value, indent=2, ensure_ascii=False) + '\n').encode()

@@ -141,8 +141,9 @@ def ensure_pr(h,s,name):
         directory=h.jobdir(s['id'])/'publication'/name
         body=directory/'pr.md'
         # Specs and prior verified summaries are already available; no extra agent to draft a PR.
-        titles=[]
-        for relative in h.spec_paths(s):
+        # The user's own words stay private: only the short title of a request is published.
+        titles=[s['request']['title']] if s.get('request') else []
+        for relative in [] if titles else h.spec_paths(s):
             text=(Path(s['worktree'])/relative).read_text()
             titles.append(next((v.lstrip('# ').strip() for v in text.splitlines() if v.startswith('# ')),Path(relative).stem))
         title=(' / '.join(titles) or s['id'])[:180]
@@ -150,7 +151,14 @@ def ensure_pr(h,s,name):
         qa=s.get('qa',{})
         criteria='\n'.join('- '+str(v.get('id','criterio'))+': '+str(v.get('status','')) for v in qa.get('criteria',[]))
         decisions=''.join('- '+v['id']+' (ciclo '+str(v['cycle'])+'): '+v['text']+'\n' for v in s.get('scopeDecisions',[]))
-        body.write_text('Implementa '+title+'.\n\nValidación local aprobada por QA y revisión humana; documentación actualizada.\n\n'
+        validation='Validación local aprobada por QA y revisión humana; documentación actualizada.'
+        lane=h.runtime_module('lane')
+        if lane.fast(s):
+            files=[v for row in s['publication']['repos'].values() for v in
+                   h.run(['git','diff','--name-only','-z',row['base'],row['commit']],cwd=row['worktree']).split('\0')]
+            validation=('Validación local aprobada por QA acotado a las pantallas cambiadas, en escritorio y teléfono, y por revisión humana; '
+                        +('documentación actualizada.' if any(h.documentation_path(v) or v.endswith('.md') for v in files) else 'sin cambios de documentación.'))
+        body.write_text('Implementa '+title+'.\n\n'+validation+'\n\n'+lane.published(h,s)+'\n\n'
                         +'Pruebas: '+json.dumps(counts,ensure_ascii=False)+'.\n\n'+criteria+'\n'
                         +('\nDecisiones de alcance del usuario durante el trabajo:\n'+decisions if decisions else ''))
         h.run(['gh','pr','create','--repo',repo,'--base',target['base'],'--head',item['branch'],

@@ -24,7 +24,7 @@ class HarnessTests(unittest.TestCase):
         h.ROOT, h.STORE = self.root, self.root / '.harness'
         (self.root / 'harness').mkdir()
         shutil.copytree(MODULE.parent/'adapters', self.root/'harness/adapters')
-        for name in ('browser_mcp.py','spec_status.py','spec_layout.py','qa_context.py','spec_readiness.py','conversation.py'):
+        for name in ('browser_mcp.py','spec_status.py','spec_layout.py','qa_context.py','spec_readiness.py','conversation.py','publication.py','lane.py','request.py'):
             shutil.copy2(MODULE.parent/name,self.root/'harness'/name)
         shutil.copy2(MODULE.parent/'repositories.py', self.root/'harness/repositories.py')
         shutil.copy2(MODULE.parent/'preflight.py', self.root/'harness/preflight.py')
@@ -348,10 +348,10 @@ class HarnessTests(unittest.TestCase):
             h.launch(self.s, True)
         argv = call.call_args.args[0]
         self.assertIn('--bg', argv)
-        self.assertEqual(argv[argv.index('--model') + 1], 'claude-opus-5')
+        self.assertEqual(argv[argv.index('--model') + 1], 'claude-opus-5-6')
         self.assertEqual(argv[argv.index('--effort') + 1], 'xhigh')
         self.assertEqual(call.call_args.kwargs['env']['CLAUDE_CODE_EFFORT_LEVEL'], 'xhigh')
-        self.assertEqual(call.call_args.kwargs['env']['CLAUDE_CODE_SUBAGENT_MODEL'], 'claude-opus-5')
+        self.assertEqual(call.call_args.kwargs['env']['CLAUDE_CODE_SUBAGENT_MODEL'], 'claude-opus-5-6')
         self.assertNotIn('--session-id', argv)
         self.assertNotIn('-p', argv)
         self.assertFalse(argv[-1].startswith('/'))

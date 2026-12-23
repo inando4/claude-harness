@@ -132,26 +132,37 @@ def validate(h, args):
 
 def start(h, args):
     sid = getattr(args, 'session_id', None)
+    asked = getattr(args, 'request', False)
+    h.require(bool(args.spec) != bool(asked), 'Indica una spec autorizada, o --request para usar el pedido que el usuario escribió en el chat.')
+    h.require(sid or not asked, '--request necesita --session-id: el pedido pertenece a una conversación.')
+    h.require(asked or not (getattr(args, 'title', None) or getattr(args, 'clarification', None)), '--title y --clarification solo acompañan a --request.')
     if sid:
-        conversation = h.runtime_module('conversation')
+        conversation = h.runtime_module('conversation'); request = h.runtime_module('request')
         conversation.session_id(h, sid)
-        h.require(len(args.spec) == 1 and not args.launch, 'Una spec por conversación; no combines --session-id y --launch.')
+        h.require((asked or len(args.spec) == 1) and not args.launch, 'Una spec por conversación; no combines --session-id y --launch.')
         conversation.ready(h, sid)
         with h.lock('conversation-' + sid):
+            args.full = getattr(args, 'full', False) or request.full(h, sid)
             previous = conversation.existing(h, sid)
             if previous:
-                layout = h.runtime_module('spec_layout')
-                paths = [layout.logical(str((h.ROOT / p).resolve().relative_to(h.ROOT))) for p in args.spec]
-                h.require([layout.logical(p) for p in previous['specs']] == paths, 'Esta sesión ya tiene otra spec. Abre otra sesión para el siguiente trabajo.')
+                if asked: request.same(h, previous, sid)
+                else:
+                    layout = h.runtime_module('spec_layout')
+                    paths = [layout.logical(str((h.ROOT / p).resolve().relative_to(h.ROOT))) for p in args.spec]
+                    h.require([layout.logical(p) for p in previous['specs']] == paths, 'Esta sesión ya tiene otra spec. Abre otra sesión para el siguiente trabajo.')
                 print(json.dumps(h.brief(previous), ensure_ascii=False))
                 return
+            if asked:
+                args.request = request.describe(h, request.stored(h, sid), args.title, args.clarification)
+                request.unused(h, args.request)
             return start_prepared(h, args)
     return start_prepared(h, args)
 
 
 def start_prepared(h, args):
     ensure_controller(h)
-    h.runtime_module('spec_readiness').require_all(h, args.spec)
+    request = getattr(args, 'request', None)
+    if not request: h.runtime_module('spec_readiness').require_all(h, args.spec)
     path=h.STORE/'setup.json'
     h.require(path.is_file(), 'Ejecuta /harness setup una vez en este proyecto.')
     record=json.loads(path.read_text())
@@ -172,13 +183,14 @@ def start_prepared(h, args):
         h.require(probe.get('docker')==h.preflight_module().docker_identity(h), 'Cambió el contexto/motor Docker: repite /harness setup.')
         h.require(snapshot and Path(snapshot['path']).is_file(), 'El backup autorizado ya no existe; repite setup.')
         h.require(h.sha(snapshot['path'])==snapshot['sha256'], 'El backup cambió; necesita nueva autorización en setup.')
-    stem=unicodedata.normalize('NFKD',Path(args.spec[0]).stem).encode('ascii','ignore').decode().lower()
+    stem=unicodedata.normalize('NFKD',request['title'] if request else Path(args.spec[0]).stem).encode('ascii','ignore').decode().lower()
     stem=re.sub('[^a-z0-9]+','-',stem).strip('-')[:28] or 'spec'
     job=args.job or (stem+'-'+time.strftime('%Y%m%d%H%M%S')+'-'+h.uuid.uuid4().hex[:4])
     branch=args.branch or 'feat/'+job
     prepared=argparse.Namespace(job=job,branch=branch,base=args.base,spec=args.spec,
              snapshot=snapshot['path'] if snapshot else None,safe_snapshot=bool(snapshot),schema=None,
              test_account=snapshot['testAccount'] if snapshot else None, session_id=getattr(args,'session_id',None),
+             request=request, full=getattr(args,'full',False),
              test_preflight={'infrastructure': infrastructure(current_tests), 'manifest': record['manifestSha256']})
     h.prepare(prepared)
     if prepared.session_id:
@@ -195,6 +207,7 @@ def record_runtime(h, s):
     record = json.loads(path.read_text())
     if record.get('configSha256') != h.sha(h.ROOT/'harness/config.json'): return
     record['runtimeValidation'] = {'job':s['id'],'at':time.time(),'result':'checks_and_preview_passed',
+                                  'notRepeated':[row['id'] for row in h.verification_module().not_repeated(s)],
                                   'qa':'pending','humanApproval':'pending'}
     h.atomic(path,record)
 

@@ -50,6 +50,8 @@ def request(h, s, sid=None):
         h.save(s, 'chat_review_requested')
     return {'job': s['id'], 'version': s['approvedCandidate'], 'url': s.get('url'),
             'reply': 'APROBAR ' + s['reviewRequest']['token'],
+            'lane': h.runtime_module('lane').brief(s), 'notRepeatedChecks': h.verification_module().not_repeated(s),
+            'summary': h.runtime_module('lane').summary(h, s),
             'scope': 'Documentación, PR, espera de CI y de tu merge, y limpieza posterior del trabajo; no fusiona los PR.'}
 
 
@@ -87,7 +89,7 @@ def prompt(h, event):
     if re.match(r'^/harness(?:\s|$)', text):
         sid = session_id(h, event.get('session_id'))
         h.atomic(h.STORE/'conversations'/sid/'hook.json', {'sessionId': sid, 'at': time.time(), **owner(h)})
-        return
+        return h.runtime_module('request').receive(h, sid, text)
     if re.fullmatch(r'RECUPERAR [a-z0-9-]+ [a-f0-9]{8}', text):
         return recovery_consent(h, event, text)
     if re.fullmatch(r'CORREGIR [a-f0-9]{8}', text):
