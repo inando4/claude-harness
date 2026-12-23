@@ -156,7 +156,7 @@ def ensure_pr(h,s,name):
         if lane.fast(s):
             files=[v for row in s['publication']['repos'].values() for v in
                    h.run(['git','diff','--name-only','-z',row['base'],row['commit']],cwd=row['worktree']).split('\0')]
-            validation=('Validación local aprobada por QA acotado a las pantallas cambiadas, en escritorio y teléfono, y por revisión humana; '
+            validation=('Validación local aprobada por QA acotado '+('a la API cambiada, con llamadas reales al backend' if lane.form(s)=='api' else 'a las pantallas cambiadas, en escritorio y teléfono')+', y por revisión humana; '
                         +('documentación actualizada.' if any(h.documentation_path(v) or v.endswith('.md') for v in files) else 'sin cambios de documentación.'))
         body.write_text('Implementa '+title+'.\n\n'+validation+'\n\n'+lane.published(h,s)+'\n\n'
                         +'Pruebas: '+json.dumps(counts,ensure_ascii=False)+'.\n\n'+criteria+'\n'

@@ -1,9 +1,11 @@
 """Which lane a job deserves, decided by the controller from its real diff.
 
-Fast is a small change that only touches the interface; everything else, and every doubt, is
-full. People and agents can ask for the full lane; nothing lets anyone ask for the fast one.
+Fast is a small change in the interface, in ordinary backend code that breaks nothing the API
+already offers, or in both; everything else, and every doubt, is full. People and agents can ask
+for the full lane; nothing lets anyone ask for the fast one.
 """
 import fnmatch
+import json
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
@@ -12,10 +14,17 @@ import unicodedata
 
 MAX_LINES=150
 LONG_LINE=2000
+EVIDENCE=2_000_000
 SHOWN=60
 DESKTOP=900
 PHONE=(300,500)
+SIDES=('interface','backend')
 LABELS={'fast':'rápido','full':'completo','pending':'por decidir'}
+HEADINGS={('interface',):'Solo cambia la interfaz',('backend',):'Solo cambia el backend',SIDES:'Cambia la interfaz y el backend'}
+CASES={'requested':'el caso pedido','invalid':'uno vacío o inválido','forbidden':'uno sin permiso o con otro rol'}
+# Evidence is kept with the job and read by other agents: nothing that opens a door may stay in it.
+SECRET=re.compile(r'''\b(bearer|basic)\s+(?!\[)[\w.~+/=-]{8,}|\beyJ[\w-]{8,}\.[\w-]{8,}|^[<>*\s]*(set-)?cookie:\s*(?!\[)\S+
+    |["']?\b[\w-]*(password|passwd|contrase(ñ|n)a|clave|secret|secreto|token|api[_-]?key|jwt)["']?\s*[:=]\s*["']?(?!\[|null\b|true\b|false\b|\*)[^\s"',}&]{4,}''',re.X|re.M|re.I)
 SEVERITY={'high':{'alta','critica','grave','bloqueante','high','critical','severe','blocker'},
           'other':{'media','moderada','baja','leve','menor','medium','moderate','low','minor'}}
 ASSETS=set('.png .jpg .jpeg .gif .webp .avif .ico .svg .woff .woff2 .ttf .otf .eot .mp4 .webm .mp3 .wav .ogg .pdf'.split())
@@ -74,6 +83,11 @@ SESSION=re.compile(rb'''\bAuthorization['"]?\s*[\]:=,)]|['"`]Bearer\s|\bdocument
 PERMISSION=re.compile(rb'''\b(rol|role)\s*[!=]==?|[!=]==?\s*[\w.?]*\.(rol|role)\b|\.(roles|permisos|permissions)\b
     |\b(has|tiene)(Any)?(Role|Rol|Permission|Permiso)|\b(is|es)Admin|\bcan(Activate|Match|Load)''',re.X)
 COMMENT=re.compile(rb'\s*(//|/?\*|<!--)')
+# In a program these are keywords, counters or database sessions, not what the word says in a path.
+NOISE=set('private protected access register registration entrar acceder ingresar account accounts cuenta cuentas clave claves'.split())
+# Where a backend that starts at the root of its repository keeps its code: scripts, CI or the harness are not.
+ROOTS={'src','app','lib','server','api','internal','backend'}
+TOOLING={'scripts','script','tools','tool','harness','bin','ci','evals','benchmarks','examples','fixtures','seeds','seed'}
 SUITES={'e2e','test','tests','spec','specs','playwright','cypress','pruebas'}
 MIGRATIONS={'migration','migrations','migracion','migraciones','alembic','flyway','liquibase'}
 
@@ -128,6 +142,19 @@ def server_code(path):
             stem=='+server' or '.server.' in p.name.lower())
 
 
+def mentions(texts):
+    """Areas that lines of a program name with their identifiers: sendEmail, PaymentService."""
+    names={v for text in texts for v in re.findall(r'[^\W\d]\w*',text)};found={v for name in names for v in spelled(words(name))}-NOISE
+    return [area for area,text in WORDS.items() if found&text]
+
+
+def backend_code(path,cwd):
+    """Ordinary code of the service that runs at cwd, from a path relative to it."""
+    folders=[v.lower() for v in PurePosixPath(path).parts[:-1]]
+    if TOOLING&set(folders[:1]):return False
+    return bool(cwd) or bool(ROOTS&set(folders[:1])) or 'src/main/' in path
+
+
 def migration(path):
     p=PurePosixPath(path)
     return bool(MIGRATIONS&{v.lower() for v in p.parts[:-1]}) or p.suffix.lower()=='.sql' or p.name.lower()=='schema.prisma'
@@ -163,35 +190,67 @@ def listing(rows):
     return ', '.join(names[:3])+(f' y {len(names)-3} más' if len(names)>3 else '')
 
 
+def covered(v,patterns):return any(repo==v['repo'] and matches(p,v['path']) for repo,p in patterns)
+
+
+def located(rules,v):
+    """The side a file belongs to, its path inside that side and the folder of the side."""
+    def within(cwd):return v['path'][len(cwd)+1:] if cwd else v['path']
+    if covered(v,rules['paths']) and not covered(v,rules['excluded']):
+        # Inside the interface, its own folder says nothing about each file.
+        return 'interface',within(rules['cwd']) if v['repo']==rules['repo'] and v['path'].startswith(rules['cwd']+'/') else v['path'],rules['cwd']
+    # The deepest folder owns the file: a service at the root does not own the others.
+    cwd=max((cwd for repo,cwd in rules['backends'] if repo==v['repo'] and (not cwd or v['path'].startswith(cwd+'/'))),key=len,default=None)
+    if cwd is None or ((v['repo'],cwd)==(rules['repo'],rules['cwd']) and not LANGUAGES.fullmatch(v['path'].lower())):return None,v['path'],None
+    return 'backend',within(cwd),cwd
+
+
+def tested(rules,v,path):return test_file(v['path']) or test_file(path) or covered(v,rules['tests'])
+
+
+def ordinary(rules,v):
+    """Backend code that has to be read; its tests prove, they do not promise anything to a client."""
+    side,path,cwd=located(rules,v)
+    return side=='backend' and not tested(rules,v,path) and backend_code(path,cwd)
+
+
 def evaluate(rows,rules):
-    """Pure decision: what counts as product and every reason against the fast lane."""
-    product=[v for v in rows if not v.get('documentation')];found=[];areas={}
-    def covered(v,patterns):return any(repo==v['repo'] and matches(p,v['path']) for repo,p in patterns)
-    # Inside the interface, its own folder says nothing about each file.
-    def local(v):return v['path'][len(rules['cwd'])+1:] if v['repo']==rules['repo'] and v['path'].startswith(rules['cwd']+'/') else v['path']
-    def inside(v):return covered(v,rules['paths']) and not covered(v,rules['excluded'])
-    def test(v):return test_file(v['path']) or test_file(local(v)) or covered(v,rules['tests'])
+    """Pure decision: what counts as product, which sides change and every reason against the fast lane."""
+    product=[v for v in rows if not v.get('documentation')];found=[];areas={};places=[located(rules,v) for v in product]
+    tests=[tested(rules,v,path) for v,(_,path,_) in zip(product,places)]
     def note(code,text,selected):
         if selected:found.append(reason(code,text,listing(selected)))
-    counted=[v for v in product if not test(v)]
+    counted=[v for v,test in zip(product,tests) if not test];outside,foreign=[],[]
     lines=sum((v['added'] or 0)+(v['deleted'] or 0) for v in counted)
+    for v,(side,_,_),test in zip(product,places,tests):
+        if ordinary(rules,v) and v.get('unread'):foreign.append(v)
+        elif side is None or side=='backend' and not test and not (ordinary(rules,v) and 'areas' in v):outside.append(v)
     if rules['blocked']:found.append(reason('settings',rules['blocked']))
-    else:note('scope','Cambia archivos fuera de la interfaz',[v for v in product if not inside(v)])
+    else:
+        note('scope','Cambia archivos que no son código de la interfaz ni del backend',outside)
+        note('unread','Cambia código del backend que el controlador no sabe comparar',foreign)
     if lines>rules['limit']:found.append(reason('lines',f'Cambia {many(lines,"línea")} de producto y el máximo es {rules["limit"]}'))
     note('migration','Cambia migraciones o SQL',[v for v in product if migration(v['path']) or covered(v,rules['migrations'])])
-    for v in product:
-        selected=sensitive(local(v))
+    broken=[v for v in product if v.get('contract')]
+    if broken:
+        detail=[shown(v['repo'],v['path'])+' ('+'; '.join(v['contract'][:2])+')' for v in broken]
+        found.append(reason('contract','Quita, cambia o exige algo en la API que ya existe',', '.join(detail[:3])+(f' y {len(detail)-3} más' if len(detail)>3 else '')))
+    for v,(side,path,_),test in zip(product,places,tests):
+        selected=sensitive(path);inside=side=='interface'
         # Outside the interface the scope already says it.
-        if inside(v) and (server_code(local(v)) or v.get('server') or (LANGUAGES.fullmatch(v['path'].lower()) and not test(v))):
+        if inside and (server_code(path) or v.get('server') or (LANGUAGES.fullmatch(v['path'].lower()) and not test)):
             selected.append('código que no corre en el navegador')
-        if inside(v) and v.get('access') and not test(v) and ACCESS not in selected:selected.append(ACCESS)
+        if side=='backend' and not test:selected+=[area for area in v.get('areas',[]) if area not in selected]
+        if side and v.get('access') and not test and ACCESS not in selected:selected.append(ACCESS)
         if covered(dict(v,path=v['path'].lower()),[(repo,p.lower()) for repo,p in rules['sensitive']]):selected.append('rutas que la configuración marca como sensibles')
         for area in selected:areas.setdefault(area,[]).append(v)
     for area,selected in areas.items():note('sensitive:'+area,'Toca '+area,selected)
     asset=lambda v:PurePosixPath(v['path']).suffix.lower() in ASSETS
     note('content','Incluye contenido que no se puede medir en líneas (binarios, enlaces o código minificado)',
          [v for v in product if v['mode'] in {'120000','160000'} or (not asset(v) and (v['added'] is None or v.get('minified')))])
-    return {'lines':lines,'files':len(counted),'product':len(product),'reasons':found}
+    # Tests alone still say which side has to be reviewed.
+    sides={side for (side,_,_),test in zip(places,tests) if not test} or {side for side,_,_ in places}
+    return {'lines':lines,'files':len(counted),'product':len(product),'sides':[v for v in SIDES if v in sides],'reasons':found}
 
 
 def entries(value,repo):
@@ -205,7 +264,7 @@ def folder(*parts):
 
 
 def rules(h):
-    """Defaults that need no configuration: the interface is the service opened for review."""
+    """Defaults that need no configuration: the interface is the service opened for review, the backend the rest."""
     cfg=h.config();own=cfg.get('fastLane') or {};primary=h.repositories_module().primary(h)
     services=cfg.get('services') or [];main=cfg.get('previewService',h.adapter_call('service_names')[0])
     def place(v):return v.get('repo') or primary,folder(v.get('cwd','.'))
@@ -224,10 +283,12 @@ def rules(h):
     def suite(name,cwd):
         item=cfg.get(name) or {};path=folder(cwd or item.get('cwd','.'),item.get('testDir') or '')
         return [(item.get('repo') or primary,path)] if item.get('testDir') and spelled(words(path))&SUITES else []
+    # Apart from its views, a project that draws its own pages is a backend too.
+    backends=list(dict.fromkeys([place(v) for v in services if v['name']!=main]+([(repo,cwd)] if explicit and declared else [])))
     browser,api=suite('e2e',None),suite('apiE2E','.')  # An API suite starts at the root of its repository.
     return {'repo':repo,'cwd':cwd,'paths':(explicit or [(repo,cwd)])+browser,
             'excluded':[] if explicit else [v for v in beside if v[1]!=cwd and (not cwd or v[1].startswith(cwd+'/'))],
-            'limit':own.get('maxLines',MAX_LINES),'sensitive':entries(own.get('sensitivePaths',[]),repo),
+            'backends':backends,'limit':own.get('maxLines',MAX_LINES),'sensitive':entries(own.get('sensitivePaths',[]),repo),
             'migrations':entries(cfg.get('migrationFiles',[]),primary),'tests':browser+api,'blocked':blocked}
 
 
@@ -253,18 +314,28 @@ def signs(before,now):
             'access':any(SESSION.search(line) for lines in code for line in lines) or any(PERMISSION.search(line) for line in set(code[0])^set(code[1]))}
 
 
-def content(h,tree,base,row):
+def content(h,tree,base,row,compare=None):
     path=Path(tree)/row['path']
     if path.suffix.lower() in ASSETS or path.is_symlink():return {}
-    return signs(h.publication_module().git(h,tree,'show',base+':'+row['path'],check=False).stdout,path.read_bytes() if path.is_file() else b'')
+    before=h.publication_module().git(h,tree,'show',base+':'+row['path'],check=False).stdout;after=path.read_bytes() if path.is_file() else None
+    return dict(signs(before,after or b''),**(compared(compare,row['path'],before,after) if compare else {}))
 
 
-def collect(h,s):
-    rows=[];bases=h.repositories_module().bases(h,s)
+def compared(compare,path,before,after):
+    """What the backend change does; a file nobody can read is a doubt, not a pass."""
+    place=PurePosixPath(path);named={v for part in (*place.parts[:-1],place.stem) for v in words(part)}
+    if place.suffix.lower() not in compare.LANGUAGES:return {'unread':True} if LANGUAGES.fullmatch(path.lower()) else {}
+    try:value=compare.review(path,before,after,mentions)
+    except (compare.Unreadable,RecursionError):return {'unread':True}
+    return dict(value,areas=list(dict.fromkeys(value['areas']+[area for area,text in compare.NAMES.items() if text&named])))
+
+
+def collect(h,s,limits):
+    rows=[];bases=h.repositories_module().bases(h,s);compare=h.runtime_module('backend_change')
     for name,tree in h.repository_roots(s).items():
         for row in h.repositories_module().changes(h,s,name):
             documentation=h.documentation_path(row['path'])
-            rows.append(dict(row,repo=name,documentation=documentation,**({} if documentation else content(h,tree,bases[name],row))))
+            rows.append(dict(row,repo=name,documentation=documentation,**({} if documentation else content(h,tree,bases[name],row,compare if ordinary(limits,dict(row,repo=name)) else None))))
     return rows
 
 
@@ -281,6 +352,11 @@ def fast(s):
     return (s.get('lane') or {}).get('name')=='fast'
 
 
+def form(s):
+    """How a bounded review looks at the change; the controller knows it from the diff, not from the agent."""
+    return 'api' if (s.get('lane') or {}).get('sides')==['backend'] else 'screen'
+
+
 def raised(lane,found):
     known={v['code']:v for v in lane['reasons']}
     for row in found:known[row['code']]=dict(row,at=time.time())
@@ -292,8 +368,8 @@ def decide(h,s):
     lane=s.get('lane')
     if lane is None:return
     try:
-        limits=rules(h);rows=collect(h,s);result=evaluate(rows,limits)
-        lane.update(lines=result['lines'],files=result['files'],limit=limits['limit'],bases=h.repositories_module().bases(h,s),at=time.time(),fileCount=len(rows),
+        limits=rules(h);rows=collect(h,s,limits);result=evaluate(rows,limits)
+        lane.update(lines=result['lines'],files=result['files'],sides=result['sides'],limit=limits['limit'],bases=h.repositories_module().bases(h,s),at=time.time(),fileCount=len(rows),
                     changedFiles={name:[v['path'] for v in rows if v['repo']==name][:SHOWN] for name in dict.fromkeys(v['repo'] for v in rows)})
         found,product=result['reasons'],result['product']
     except (h.Blocked,OSError,ValueError,KeyError,TypeError,subprocess.TimeoutExpired) as error:
@@ -355,7 +431,7 @@ def width(path):
 
 def report_errors(h,s,report,criteria):
     """What a bounded review adds to the shared checks; E2E and integration are optional there."""
-    errors=[]
+    errors=[];api=form(s)=='api'
     if isinstance(report.get('findings'),list):
         if any(severity(v) is None for v in report['findings']):errors.append('Cada hallazgo del carril rápido declara severity: alta, media o baja.')
         if report.get('status')=='fail' and not report['findings']:errors.append('Un fail del carril rápido necesita al menos un hallazgo.')
@@ -365,18 +441,70 @@ def report_errors(h,s,report,criteria):
     if missing:errors.append('Faltan criterios en el reporte: '+', '.join(missing)+'.')
     captures=report.get('captures') if isinstance(report.get('captures'),dict) else {}
     folder=h.jobdir(s['id'])/'artifacts';listed=report.get('artifacts') if isinstance(report.get('artifacts'),list) else []
-    for field,fits,wanted in (('desktop',lambda v:v>=DESKTOP,f'escritorio ({DESKTOP} px de ancho o más)'),
+    def current(name,label):
+        """An own file of this review, or None with its error."""
+        path=folder/name if isinstance(name,str) and name else folder
+        if not isinstance(name,str) or name not in listed or not path.is_file():errors.append(f'{label} {name} debe existir y aparecer en artifacts.')
+        elif path.stat().st_mtime<s.get('qaStartedAt',0)-1:errors.append(f'{label} {name} es anterior a esta revisión: vuelve a tomarla.')
+        else:return path
+    if api or 'api' in report:api_errors(h,s,report,current,errors,api)
+    for field,fits,wanted in () if api else (('desktop',lambda v:v>=DESKTOP,f'escritorio ({DESKTOP} px de ancho o más)'),
                               ('phone',lambda v:PHONE[0]<=v<=PHONE[1],f'teléfono (de {PHONE[0]} a {PHONE[1]} px de ancho; por ejemplo, browser_resize a 390x844)')):
         names=captures.get(field) if isinstance(captures.get(field),list) else [];found=False
         for name in names:
-            path=folder/name if isinstance(name,str) else folder
-            if name not in listed or not path.is_file():errors.append(f'La captura {name} debe existir y aparecer en artifacts.');continue
-            if path.stat().st_mtime<s.get('qaStartedAt',0)-1:errors.append(f'La captura {name} es anterior a esta revisión: vuelve a tomarla.');continue
-            size=width(path);found=found or bool(size and fits(size))
+            path=current(name,'La captura');size=path and width(path);found=found or bool(size and fits(size))
         if not found:errors.append(f'Falta en captures.{field} una captura PNG o JPEG de {wanted}.')
     for field in ('integration','e2e'):
         if field in report and not report[field]:errors.append(f'{field} es opcional en el carril rápido: complétalo o quítalo.')
     return errors
+
+
+def api_errors(h,s,report,current,errors,required):
+    """Real calls to the backend of the job: each case keeps its own request and response."""
+    api=report.get('api') if isinstance(report.get('api'),dict) else {};cases=api.get('cases') if isinstance(api.get('cases'),list) else [];seen=set();kinds=set()
+    keys=h.jobdir(s['id'])/'secrets.json';own=[v for v in json.loads(keys.read_text()).values() if isinstance(v,str) and v] if keys.is_file() else []
+    def evidence(name,label):
+        path=current(name,label);text=path.read_text(errors='replace') if path and path.stat().st_size<=EVIDENCE else ''
+        if path and not text.strip():errors.append(f'{label} {name} está vacía o pasa de 2 MB: guarda solo lo necesario.')
+        if SECRET.search(text) or any(v in text for v in own):errors.append(f'{label} {name} contiene una credencial: sustituye su valor por [oculto].')
+        return text
+    for case in cases:
+        case=case if isinstance(case,dict) else {};kind,method,path,status=(case.get(v) for v in ('kind','method','path','status'))
+        if kind not in CASES or method not in {'GET','POST','PUT','PATCH','DELETE'} or not isinstance(path,str) or not path.startswith('/') or type(status) is not int:
+            errors.append('Cada caso de api.cases declara kind (requested, invalid o forbidden), method, path y status.');continue
+        name=case.get('evidence') if isinstance(case.get('evidence'),str) else None
+        if name and name in seen:errors.append(f'Cada caso de la API guarda su propia evidencia: {name} se repite.')
+        text=evidence(name,'La evidencia');seen.add(name);kinds.add(kind)
+        if text and not (re.search(r'(?m)^[>\s]*'+re.escape(method+' '+path)+r'(\s|$)',text) and re.search(r'(?m)^[<\s]*HTTP/[\d.]+ '+str(status)+r'\b',text)):
+            errors.append(f'La evidencia {name} debe tener la petición ({method} {path}) y la respuesta (HTTP/1.1 {status}) reales.')
+        if kind=='forbidden' and status not in {401,403,404}:errors.append('El caso forbidden debe terminar rechazado (401, 403 o 404); si no, es un hallazgo.')
+    if not required:return
+    def said(field):return isinstance(api.get(field),str) and api[field].strip()
+    for kind,text in CASES.items():
+        if kind not in kinds and not (kind=='forbidden' and said('withoutPermissions')):
+            errors.append(f'Falta en api.cases {text} (kind: {kind})'+(', o explica en api.withoutPermissions por qué cualquiera puede usarlo.' if kind=='forbidden' else '.'))
+    evidence(api.get('serverLog'),'El registro del servidor')
+    screens=api.get('screens') if isinstance(api.get('screens'),list) else []
+    if screens:
+        if report.get('browser')!='chrome' or report.get('headed') is not True:errors.append('La pantalla que usa la API se abre en Google Chrome visible.')
+        for name in screens:
+            path=current(name,'La captura')
+            if path and not width(path):errors.append(f'La captura {name} debe ser PNG o JPEG.')
+    elif not said('withoutScreens'):errors.append('Abre una pantalla que use lo cambiado y pon su captura en api.screens, o explica en api.withoutScreens por qué ninguna lo usa.')
+
+
+def merge_order(h,names):
+    """Who serves the API goes before who consumes it: the interface is always the last one."""
+    cfg=h.config();names=list(dict.fromkeys(names));primary=h.repositories_module().primary(h)
+    # Without a declared previewService the first one is only the first to start: better no advice than a wrong one.
+    last=next((v.get('repo') or primary for v in cfg.get('services') or [] if v['name']==cfg.get('previewService')),None)
+    return sorted(names,key=lambda name:name==last) if len(names)>1 and last in names else []
+
+
+def merge_note(h,names,shown=str):
+    rows=[shown(v) for v in merge_order(h,names)]
+    if not rows:return None
+    return (f'Fusiona primero el PR de {rows[0]} y después el de {rows[1]}' if len(rows)==2 else 'Fusiona los PR en este orden: '+', '.join(rows))+': la interfaz usa lo que sirve el backend.'
 
 
 def reasons(s,field='text'):
@@ -386,13 +514,14 @@ def reasons(s,field='text'):
     if lane['name']=='pending':
         return ['Se decide en verify, con el cambio real; mientras tanto valen las reglas del carril completo.' if 'at' not in lane else
                 'El cambio no toca archivos de producto.']
-    return [f'Solo cambia la interfaz: {many(lane["lines"],"línea")} de producto en {many(lane["files"],"archivo")} (máximo {lane["limit"]}), sin migraciones ni zonas sensibles.']
+    sides=tuple(lane.get('sides') or SIDES[:1])
+    return [HEADINGS[sides]+f': {many(lane["lines"],"línea")} de producto en {many(lane["files"],"archivo")} (máximo {lane["limit"]}), sin migraciones ni zonas sensibles'+(' y sin quitar ni cambiar nada de la API.' if 'backend' in sides else '.')]
 
 
 def brief(s,files=False):
     lane=s.get('lane') or {'name':'full'}
-    return {'name':lane['name'],'label':LABELS[lane['name']],'reasons':reasons(s),
-            **{k:lane[k] for k in ('lines','files','limit','failedRounds')+(('changedFiles','fileCount') if files else ()) if k in lane}}
+    return {'name':lane['name'],'label':LABELS[lane['name']],'reasons':reasons(s),**({'review':form(s)} if fast(s) else {}),
+            **{k:lane[k] for k in ('lines','files','limit','sides','failedRounds')+(('changedFiles','fileCount') if files else ()) if k in lane}}
 
 
 def told(h,s,field):
@@ -409,7 +538,8 @@ def summary(h,s):
     files=[shown(repo,path) for repo,paths in lane.get('changedFiles',{}).items() for path in paths][:20]
     if files:rows+=[f'Archivos cambiados ({lane["fileCount"]}):',*('- '+v for v in files)]
     if lane.get('fileCount',0)>len(files):rows.append(f'- y {lane["fileCount"]-len(files)} más')
-    return '\n'.join(rows+[skipped] if skipped else rows)
+    order=merge_note(h,lane.get('changedFiles',{})) if s.get('publication') else None
+    return '\n'.join(rows+[v for v in (skipped,order) if v])
 
 
 def published(h,s):

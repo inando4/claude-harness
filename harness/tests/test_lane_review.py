@@ -32,7 +32,7 @@ class ReviewFixture(unittest.TestCase):
     def setUp(self):
         self.fixture=core.HarnessTests();self.fixture.setUp()
         self.root,self.s,self.ctx=self.fixture.root,self.fixture.s,h.CoreContext()
-        for name in ('qa-report.example.json','qa-report-fast.example.json','metrics.py'):shutil.copy2(BUNDLE/name,self.root/'harness'/name)
+        for name in ('qa-report.example.json','qa-report-fast.example.json','qa-report-fast-api.example.json','metrics.py'):shutil.copy2(BUNDLE/name,self.root/'harness'/name)
         (self.root/'specs/feature.md').write_text('# Feature\n\n- AC-1: One\n- AC-2: Two\n')
         self.s.update(stage='qa',qaVersion='v1',specs=['specs/feature.md'],lane=fast());h.save(self.s,'fixture')
         self.artifacts=h.jobdir(self.s['id'])/'artifacts';self.artifacts.mkdir()
@@ -131,6 +131,84 @@ class BoundedReportTests(ReviewFixture):
         self.assertEqual(out.call_args.args,('Carril:','rápido'));self.assertAlmostEqual(self.s['qaStartedAt'],h.time.time(),delta=60)
 
 
+CALL='> GET /orders?day=1 HTTP/1.1\n> Host: 127.0.0.1\n> Authorization: [oculto]\n\n< HTTP/1.1 200\n< Content-Type: application/json\n\n{"id":1,"token":null}\n'
+
+
+class ApiReportTests(ReviewFixture):
+    """Only the backend changed: real calls take the place of the screens."""
+
+    def setUp(self):
+        super().setUp();self.s['lane']=fast(sides=['backend']);h.save(self.s,'fixture')
+        (h.jobdir(self.s['id'])/'secrets.json').write_text(json.dumps({'password':'clone-pass-9'}))
+
+    def files(self,**changes):
+        texts=dict({'one.txt':CALL,'empty.txt':CALL.replace('day=1','day=x').replace('HTTP/1.1 200','HTTP/1.1 400'),'other.txt':CALL.replace('HTTP/1.1 200','HTTP/1.1 403'),'server.log':'GET /orders 200\n'},**changes)
+        for name,text in texts.items():(self.artifacts/name).write_text(text)
+        (self.artifacts/'screen.png').write_bytes(png(1280))
+
+    def case(self,kind,status,evidence,path='/orders?day=1',method='GET'):return {'kind':kind,'method':method,'path':path,'status':status,'evidence':evidence}
+
+    def report(self,api=None,**changes):
+        value={'cases':[self.case('requested',200,'one.txt'),self.case('invalid',400,'empty.txt','/orders?day=x'),self.case('forbidden',403,'other.txt')],'serverLog':'server.log','withoutScreens':'No screen reads this figure yet'}
+        return dict({'version':'v1','status':'pass','findings':[],'criteria':[{'id':v,'status':'pass','evidence':'one.txt'} for v in ('AC-1','AC-2')],
+                     'artifacts':['one.txt','empty.txt','other.txt','server.log','screen.png'],'api':dict(value,**(api or {}))},**changes)
+
+    def test_real_calls_are_enough_when_only_the_backend_changed(self):
+        self.files();self.assertEqual(h.report_errors(self.report(),self.s),[])
+        self.assertEqual(self.submit(self.report())['stage'],'awaiting_human_approval')
+
+    def test_the_controller_chooses_the_form_not_the_agent(self):
+        self.files();screens=super().report()
+        self.assertTrue(any('Falta en api.cases' in v for v in h.report_errors(screens,self.s)))
+        for sides in (['interface'],['interface','backend'],None):
+            with self.subTest(sides=sides):
+                self.s['lane']=fast(sides=sides);errors=' '.join(h.report_errors(self.report(),self.s))
+                for text in ('Chrome visible','captures.desktop','captures.phone','Playwright MCP'):self.assertIn(text,errors)
+                self.assertEqual(h.report_errors(screens,self.s),[])
+        # With both sides the calls are optional, but what is declared has to be real.
+        both=dict(screens,artifacts=screens['artifacts']+['one.txt'],api={'cases':[self.case('requested',200,'one.txt')]});self.assertEqual(h.report_errors(both,self.s),[])
+        self.assertTrue(h.report_errors(dict(both,api={'cases':[self.case('requested',204,'one.txt')]}),self.s))
+
+    def test_each_missing_or_invented_piece_is_rejected(self):
+        cases=self.report()['api']['cases']
+        for name,api,message in (
+            ('nothing',{'cases':[]},'(kind: requested)'),('without the invalid case',{'cases':[cases[0],cases[2]]},'(kind: invalid)'),('without another role',{'cases':cases[:2]},'api.withoutPermissions'),
+            ('an open door',{'cases':cases[:2]+[self.case('forbidden',200,'other.txt')]},'debe terminar rechazado'),('another status',{'cases':[self.case('requested',201,'one.txt')]+cases[1:]},'reales'),
+            ('another path',{'cases':[self.case('requested',200,'one.txt','/orders')]+cases[1:]},'reales'),('another method',{'cases':[self.case('requested',200,'one.txt',method='POST')]+cases[1:]},'reales'),
+            ('the same file',{'cases':[cases[0],self.case('invalid',200,'one.txt'),cases[2]]},'se repite'),('missing file',{'cases':[self.case('requested',200,'gone.txt')]+cases[1:]},'gone.txt debe existir'),
+            ('incomplete case',{'cases':[{'kind':'requested'}]+cases[1:]},'declara kind'),('not a case',{'cases':['one.txt']+cases[1:]},'declara kind'),('strange evidence',{'cases':[self.case('requested',200,['one.txt'])]+cases[1:]},'debe existir'),
+            ('no server log',{'serverLog':''},'El registro del servidor'),('no word about screens',{'withoutScreens':' '},'api.withoutScreens'),('screen in a hidden browser',{'screens':['screen.png']},'Chrome visible'),
+        ):
+            with self.subTest(case=name):
+                self.files();errors=h.report_errors(self.report(api),self.s);self.assertTrue(any(message in v for v in errors),errors)
+                with self.assertRaises(h.Blocked):self.submit(self.report(api))
+        self.assertEqual(h.report_errors(self.report({'cases':cases[:2],'withoutPermissions':'Public catalogue'}),self.s),[])
+        self.assertEqual(h.report_errors(self.report({'screens':['screen.png'],'withoutScreens':''},browser='chrome',headed=True),self.s),[])
+        self.assertTrue(any('PNG o JPEG' in v for v in h.report_errors(self.report({'screens':['one.txt']},browser='chrome',headed=True),self.s)))
+
+    def test_evidence_belongs_to_this_review_and_says_something(self):
+        self.files();self.s['qaStartedAt']=h.time.time();old=self.s['qaStartedAt']-60;os.utime(self.artifacts/'one.txt',(old,old))
+        self.assertIn('La evidencia one.txt es anterior a esta revisión: vuelve a tomarla.',h.report_errors(self.report(),self.s))
+        self.files(**{'server.log':' \n'});self.assertTrue(any('server.log está vacía' in v for v in h.report_errors(self.report(),self.s)))
+
+    def test_no_credential_stays_in_the_evidence(self):
+        for text in ('> Authorization: Bearer abcdefgh12345678','> authorization: Basic dXNlcjpwYXNz','< Set-Cookie: session=abc; Path=/','> Cookie: a=b','{"accessToken":"abcd1234"}','{"password": "Secret1"}',
+                     'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.x','?api_key=abcdef','x clone-pass-9 x'):
+            for name in ('one.txt','server.log'):
+                with self.subTest(text=text,file=name):
+                    self.files();(self.artifacts/name).write_text((self.artifacts/name).read_text()+text+'\n');errors=h.report_errors(self.report(),self.s)
+                    self.assertTrue(any(name+' contiene una credencial' in v for v in errors),errors);self.assertFalse(any('clone-pass-9' in v or 'abcd1234' in v for v in errors))
+        self.files();hidden='> Authorization: Bearer [oculto]\n> Cookie: [oculto]\n{"token":"[oculto]","tokens":3,"password":null}\n';(self.artifacts/'one.txt').write_text(CALL+hidden)
+        self.assertEqual(h.report_errors(self.report(),self.s),[])
+
+    def test_its_own_template_starts_invalid(self):
+        with patch('builtins.print') as out:h.qa_template(self.s)
+        path=Path(out.call_args.args[0]);value=json.loads(path.read_text())
+        self.assertEqual((path.name,[v['kind'] for v in value['api']['cases']],[v['id'] for v in value['criteria']]),('qa-report-v1-fast-api.json',['requested','invalid','forbidden'],['AC-1','AC-2']))
+        for field in ('captures','browser','repeatableE2E'):self.assertNotIn(field,value)
+        self.assertTrue(h.report_errors(dict(value,status='pass'),self.s))
+
+
 class EscalationTests(ReviewFixture):
     def test_command_line_only_goes_up_and_needs_a_reason(self):
         def cli(*args):
@@ -206,6 +284,14 @@ class ReviewTextTests(unittest.TestCase):
         self.assertEqual((value['lane']['name'],value['notRepeatedChecks']),('fast',[{'id':'backend','bases':{'main':'a'*40}}]))
         self.assertRegex(value['reply'],r'^APROBAR [a-f0-9]{8}$')
 
+    def test_two_repositories_say_which_one_is_merged_first(self):
+        cfg=dict(h.config(),services=[{'name':'api','command':['true'],'healthPath':'/'},{'name':'site','repo':'web','command':['true'],'healthPath':'/'}],previewService='site')
+        note='\nFusiona primero el PR de main y después el de web: la interfaz usa lo que sirve el backend.';self.s['lane']=fast(sides=['interface','backend'],changedFiles={'web':['src/a.tsx'],'main':['src/a.ts']},fileCount=2)
+        with patch.object(self.ctx,'config',return_value=cfg),patch.object(self.ctx,'repositories_module') as repositories:
+            repositories.return_value.primary.return_value='main';self.s['publication']={'repos':{}};self.assertTrue(lane.summary(self.ctx,self.s).endswith(note))
+            self.s['lane']['changedFiles'].pop('main');self.assertNotIn('Fusiona',lane.summary(self.ctx,self.s))
+            self.s['lane']['changedFiles']['main']=['src/a.ts'];self.s.pop('publication');self.assertNotIn('Fusiona',lane.summary(self.ctx,self.s))
+
     def test_terminal_approval_reads_the_same(self):
         with patch('sys.stdin.isatty',return_value=True),patch('builtins.input',return_value='APROBAR '+self.s['id']),patch('builtins.print') as out:h.approve(self.s,'version')
         self.assertEqual(out.call_args_list[0].args[0],lane.summary(self.ctx,self.s))
@@ -240,6 +326,11 @@ class PullRequestTests(unittest.TestCase):
         for expected in ('Carril rápido. Solo cambia la interfaz','backend (bbbbbbbbbbbb)','QA acotado','sin cambios de documentación'):self.assertIn(expected,text)
         self.assertNotIn('documentación actualizada',text);self.assertNotIn('plan.txt',text)
 
+    def test_the_api_review_is_stated_as_what_it_was(self):
+        self.s['lane']=fast(sides=['backend'],changedFiles={'back':['src/a.ts']});text=self.body()
+        for expected in ('Carril rápido. Solo cambia el backend','QA acotado a la API cambiada, con llamadas reales al backend'):self.assertIn(expected,text)
+        self.assertNotIn('pantallas',text)
+
     def test_documentation_is_only_claimed_when_it_changed(self):
         self.s['lane']=fast()
         # The documenter keeps docs/; the implementer updates a document outside it, such as DESIGN.md.
@@ -251,9 +342,9 @@ class PullRequestTests(unittest.TestCase):
 
     def test_full_lane_gives_generic_reasons_without_anyones_words(self):
         value=lane.initial();lane.raised(value,lane.evaluate([{'repo':'back','path':'src/pagos/plan.ts','added':900,'deleted':0,'mode':'100644'}],
-                                      {'repo':'front','cwd':'','paths':[('front','')],'excluded':[],'limit':150,'sensitive':[],'migrations':[],'tests':[],'blocked':None})['reasons'])
+                                      {'repo':'front','cwd':'','paths':[('front','')],'excluded':[],'backends':[],'limit':150,'sensitive':[],'migrations':[],'tests':[],'blocked':None})['reasons'])
         lane.raised(value,[lane.reason('requested','Lo pidió quien coordina o revisa el trabajo','El cliente ACME lo exige')]);self.s['lane']=value
-        text=self.body();self.assertIn('Carril completo. Cambia archivos fuera de la interfaz. Cambia 900 líneas de producto y el máximo es 150. Toca pagos. Lo pidió quien coordina o revisa el trabajo.',text)
+        text=self.body();self.assertIn('Carril completo. Cambia archivos que no son código de la interfaz ni del backend. Cambia 900 líneas de producto y el máximo es 150. Toca pagos. Lo pidió quien coordina o revisa el trabajo.',text)
         self.assertIn('Validación local aprobada por QA y revisión humana; documentación actualizada.',text)
         for private in ('plan.ts','ACME','pagos/'):self.assertNotIn(private,text)
         self.s.pop('lane');self.assertIn('\n\nCarril completo. Trabajo anterior al carril rápido.\n\n',self.body())

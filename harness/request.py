@@ -13,7 +13,7 @@ import time
 import unicodedata
 
 LIMIT=8000
-TITLE='Cambio rápido de interfaz'
+TITLE='Cambio rápido'
 ORDER=re.compile(r'/harness(?:\s+(\S+)(?:\s+(.*))?)?',re.S)
 
 
@@ -94,7 +94,7 @@ Spec interna que el controlador creó con el pedido del usuario. Es privada: no 
 ## Criterios de aceptación
 
 - AC-1: Se cumple el pedido del usuario.
-- AC-2: Lo demás que ya hacían las pantallas tocadas sigue funcionando.
+- AC-2: Lo demás que ya hacían las pantallas o la API tocadas sigue funcionando.
 '''.format(title=value['title'],quoted='\n'.join('> '+line for line in value['text'].replace('\r\n','\n').split('\n')))
     if not value['clarifications']:return text
     return text+'''

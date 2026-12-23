@@ -72,7 +72,7 @@ class EligibilityTests(unittest.TestCase):
     """Pure rules over the rows of a diff."""
 
     def rules(self,**changes):
-        return dict({'repo':'front','cwd':'','paths':[('front','')],'excluded':[],'limit':150,'sensitive':[],'migrations':[],'tests':[('front','tools/e2e')],'blocked':None},**changes)
+        return dict({'repo':'front','cwd':'','paths':[('front','')],'excluded':[],'backends':[('main','')],'limit':150,'sensitive':[],'migrations':[],'tests':[('front','tools/e2e')],'blocked':None},**changes)
 
     def codes(self,rows,**rules):return [v['code'] for v in lane.evaluate(rows,self.rules(**rules))['reasons']]
 
@@ -89,7 +89,7 @@ class EligibilityTests(unittest.TestCase):
         rows=[row('src/Login.tsx',200),row('src/Pagos.tsx'),row('db/migration/V2__secret_plan.sql',repo='main')]
         found=lane.evaluate(rows,self.rules())['reasons']
         self.assertEqual([v['code'] for v in found],['scope','lines','migration','sensitive:'+ACCESS,'sensitive:'+PAYMENTS])
-        self.assertIn('Cambia archivos fuera de la interfaz: db/migration/V2__secret_plan.sql.',[v['text'] for v in found])
+        self.assertIn('Cambia archivos que no son código de la interfaz ni del backend: db/migration/V2__secret_plan.sql.',[v['text'] for v in found])
         self.assertFalse([v for v in found if '/' in v['public'] or 'secret' in v['public']])
         many=lane.evaluate([row(f'src/pagos/{n}.tsx') for n in range(5)],self.rules())['reasons'][0]['text']
         self.assertTrue(many.endswith('front/src/pagos/2.tsx y 2 más.'),many)
@@ -103,6 +103,30 @@ class EligibilityTests(unittest.TestCase):
         named={'cwd':'auth-portal','paths':[('front','auth-portal')]}
         self.assertEqual(self.codes([row('auth-portal/src/Lista.tsx')],**named),[])
         self.assertEqual(self.codes([row('auth-portal/src/Login.tsx')],**named),['sensitive:'+ACCESS])
+
+    def test_ordinary_backend_code_is_not_everything_a_repository_holds(self):
+        read={'areas':[],'contract':[]}
+        for path in ('src/main/java/shop/Orders.java','src/orders.ts','app/orders.py','server/orders.js','core/src/main/java/shop/Orders.java'):
+            with self.subTest(path=path):self.assertEqual(self.codes([row(path,repo='main',**read)]),[])
+        for path in ('harness/harness.py','scripts/fill.py','tools/src/load.ts','manage.py','pom.xml','Dockerfile','.github/workflows/ci.yml','docker/run.sh','src/main/resources/application.yaml','contracts/api.yaml'):
+            with self.subTest(path=path):self.assertIn('scope',self.codes([row(path,repo='main',**(read if path.endswith(('.py','.ts')) else {}))]))
+        # A folder of its own holds code anywhere but in its tools; the deepest service owns the file.
+        own={'backends':[('main',''),('main','bot')]}
+        self.assertEqual(self.codes([row('bot/shop/orders.py',repo='main',**read)],**own),[])
+        for path in ('bot/scripts/load.py','bot/tools/load.py'):self.assertIn('scope',self.codes([row(path,repo='main',**read)],**own))
+        self.assertEqual(self.codes([row('src/orders.go',repo='main',unread=True)]),['unread'])
+        self.assertIn('scope',self.codes([row('src/orders.ts',repo='other',**read)]))
+
+    def test_both_sides_share_one_limit_and_every_reason_is_listed(self):
+        back=row('src/orders.ts',50,20,repo='main',areas=[],contract=[]);front=row('src/a.tsx',80)
+        for rows,sides in (([back],['backend']),([front],['interface']),([back,front],['interface','backend']),([front,row('src/test/java/OrdersTest.java',9,repo='main')],['interface'])):
+            result=lane.evaluate(rows,self.rules());self.assertEqual((result['sides'],result['reasons']),(sides,[]))
+        self.assertEqual(lane.evaluate([back,front],self.rules())['lines'],150);self.assertEqual(self.codes([back,dict(front,added=81)]),['lines'])
+        broken=dict(back,contract=['quita Orden','cambia «x»'],areas=[ACCESS,'tablas o modelo de datos'])
+        found=lane.evaluate([broken,front],self.rules())['reasons'];self.assertEqual([v['code'] for v in found],['contract','sensitive:'+ACCESS,'sensitive:tablas o modelo de datos'])
+        self.assertEqual((found[0]['text'],found[0]['public']),('Quita, cambia o exige algo en la API que ya existe: src/orders.ts (quita Orden; cambia «x»).','Quita, cambia o exige algo en la API que ya existe.'))
+        # What a test of the backend says is a proof, not a promise to a client.
+        self.assertEqual(self.codes([row('src/test/java/OrdersTest.java',repo='main',**{'areas':['pagos'],'access':True})]),[])
 
     def test_configured_patterns_add_to_the_built_in_ones(self):
         configured={'sensitive':[('front','src/Precios/**')],'migrations':[('front','data/*.txt')]}
@@ -168,6 +192,52 @@ class LaneTests(unittest.TestCase):
         (self.root/'src/main/app.txt').write_text('new endpoint');self.verify()
         self.assertEqual((h.brief(self.s)['lane']['name'],self.codes()),('full',['scope']))
         self.assertIn('src/main/app.txt',h.brief(self.s)['lane']['reasons'][0])
+
+    def backend(self,text,path='src/orders.ts',repo=None):
+        tree=repo or self.root;target=tree/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_text(text);return target
+
+    def commit(self,name,tree):
+        self.fx.git(tree,'add','.');self.fx.git(tree,'commit','-qm','Base');self.s['repositories'][name]['base']=self.fx.head(tree)
+
+    def test_a_small_change_in_both_repositories_is_one_fast_job(self):
+        self.backend('export interface OrderView {\n  id: string\n}\nexport const SHOWN = 10\n');self.commit('main',self.root)
+        file=self.backend('export interface OrderView {\n  id: string\n}\nexport const SHOWN = 20\n')
+        value=self.decide();self.assertEqual((value['name'],value['sides'],value['lines']),('fast',['backend'],2))
+        self.assertEqual(h.brief(self.s)['lane']['review'],'api');self.assertEqual(h.brief(self.s)['qaReportTemplate'],'harness/qa-report-fast-api.example.json')
+        self.assertEqual(lane.reasons(self.s),['Solo cambia el backend: 2 líneas de producto en 1 archivo (máximo 150), sin migraciones ni zonas sensibles y sin quitar ni cambiar nada de la API.'])
+        (self.front/'src/app.js').write_text('small');file.write_text(file.read_text().replace('  id: string\n','  id: string\n  name?: string\n'))
+        value=self.decide();self.assertEqual((value['name'],value['sides'],value['lines'],value['changedFiles']),('fast',['interface','backend'],5,{'main':['src/orders.ts'],'front':['src/app.js']}))
+        self.assertTrue(lane.reasons(self.s)[0].startswith('Cambia la interfaz y el backend: 5 líneas de producto en 2 archivos'));self.assertEqual(h.brief(self.s)['lane']['review'],'screen')
+        self.assertEqual(h.brief(self.s)['qaReportTemplate'],'harness/qa-report-fast.example.json')
+        (self.front/'src/app.js').write_text('x\n'*150);self.assertEqual((self.decide()['name'],self.codes()),('full',['lines']))
+
+    def test_the_real_content_of_the_backend_decides(self):
+        text='export interface OrderView {\n  id: string\n  name: string\n}\nexport const SHOWN = 10\n';file=self.backend(text);self.commit('main',self.root)
+        for change,codes in ((lambda:file.write_text(text.replace('  name: string\n','')),['contract']),(lambda:file.write_text(text+'await db.order.deleteMany({})\n'),['sensitive:consultas, borrados o cambios masivos en la base de datos']),
+                             (lambda:file.write_text(text+'sendEmail(order)\n'),['sensitive:'+MESSAGES]),(lambda:file.write_text(text+'const a = `open'),['unread']),(file.unlink,['contract']),
+                             (lambda:self.backend('package main','src/main.go'),['unread']),(lambda:self.backend('a','scripts/extra.py'),['scope'])):
+            self.s['lane']=lane.initial();change();self.decide();self.assertEqual((self.s['lane']['name'],self.codes()),('full',codes))
+            self.fx.git(self.root,'checkout','-q','--','.')
+            for extra in ('src/main.go','scripts/extra.py'):(self.root/extra).unlink(missing_ok=True)
+
+    def test_the_backend_is_every_other_service(self):
+        self.assertEqual(lane.rules(self.ctx)['backends'],[('main','')])
+        services=h.config()['services'];self.configure(services=services+[{'name':'bot','cwd':'bot','command':['true'],'healthPath':'/'}])
+        self.assertEqual(lane.rules(self.ctx)['backends'],[('main',''),('main','bot')])
+        # A server that draws its own pages declares its views, and then the rest of it is a backend.
+        self.configure(services=services[1:],fastLane={'paths':['templates/**']});rules=lane.rules(self.ctx);self.assertEqual(rules['backends'],[('front','')])
+        self.assertEqual(lane.located(rules,row('templates/a.html'))[0],'interface');self.assertEqual(lane.located(rules,row('app/a.py'))[0],'backend');self.assertIsNone(lane.located(rules,row('app/a.css'))[0])
+
+    def test_who_serves_the_api_is_merged_first(self):
+        self.assertEqual(lane.merge_order(self.ctx,['front','main']),['main','front']);self.assertEqual(lane.merge_order(self.ctx,['main','front']),['main','front'])
+        self.assertEqual(lane.merge_note(self.ctx,['front','main']),'Fusiona primero el PR de main y después el de front: la interfaz usa lo que sirve el backend.')
+        for names in (['front'],['main'],['main','other'],[]):self.assertIsNone(lane.merge_note(self.ctx,names))
+        self.configure(services=h.config()['services'][::-1]);self.assertEqual(lane.merge_order(self.ctx,['front','main']),['main','front'])
+        cfg=h.config();cfg.pop('previewService');self.write(cfg);self.assertEqual(lane.merge_order(self.ctx,['front','main']),[])
+
+    def test_a_job_decided_before_both_sides_existed_keeps_its_review(self):
+        self.s['lane']={'name':'fast','reasons':[],'failedRounds':0,'lines':2,'files':1,'limit':150}
+        self.assertEqual((h.brief(self.s)['lane']['review'],lane.reasons(self.s)),('screen',['Solo cambia la interfaz: 2 líneas de producto en 1 archivo (máximo 150), sin migraciones ni zonas sensibles.']))
 
     def test_full_is_final_even_if_the_change_shrinks_back(self):
         (self.root/'src/main/app.txt').write_text('changed');self.decide()

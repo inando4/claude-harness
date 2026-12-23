@@ -101,7 +101,7 @@ class StartTests(RequestFixture):
             with self.subTest(title=title):self.refused('título',title=title)
         self.refused('aclaraciones',clarification=['x']*11);self.refused('aclaraciones',clarification=[' '])
         with patch.object(h,'prepare') as prepare,patch.object(h,'load'),patch.object(h,'brief',return_value={}):self.start(title=None)
-        self.assertEqual(prepare.call_args.args[0].request['title'],request.TITLE);self.assertTrue(prepare.call_args.args[0].job.startswith('cambio-rapido-de-interfaz-'))
+        self.assertEqual(prepare.call_args.args[0].request['title'],request.TITLE);self.assertTrue(prepare.call_args.args[0].job.startswith('cambio-rapido-'))
         # A few words cannot be summarized without repeating them; only the exact copy is refused.
         self.say('/harness fast modo oscuro');self.refused('título',title='Modo oscuro');value=request.describe(self.ctx,request.stored(self.ctx,SID),'Añade modo oscuro');self.assertEqual(value['title'],'Añade modo oscuro')
 
