@@ -253,6 +253,19 @@ class DangerTests(ChangeTests):
                                  ('app/orders.py','def one(me, o):\n    return o if belongs_to(me, o) else None\n',(' if belongs_to(me, o) else None',''))):
             with self.subTest(path=path):self.assertIn(lane.ACCESS,self.areas(path,before,edit))
 
+    def test_showing_personal_data_or_a_new_way_to_delete_is_full(self):
+        dtos='src/main/java/shop/dto/OrderDtos.java';path='src/main/java/shop/OrdersController.java'
+        for field in ('String telefono','LocalDate birthDate','BigDecimal salary','String dni','String buyerPhone'):
+            with self.subTest(field=field):self.assertIn(backend.PERSONAL,self.areas(dtos,DTOS,('List<Item> items) { }',f'List<Item> items, {field}) {{ }}')))
+        self.assertIn(backend.PERSONAL,self.areas('src/orders.ts','log.info(id)\n',('id','id, buyer.phone')))
+        already=DTOS.replace('List<Item> items) { }','List<Item> items, String telefono) { }')
+        self.assertNotIn(backend.PERSONAL,self.areas(dtos,already,('String telefono)','String telefono, String color)')))
+        self.assertNotIn(backend.PERSONAL,self.areas(dtos,DTOS,('List<Item> items) { }','List<Item> items, String color) { }')))
+        for method,wanted in {'Delete':True,'Get':False}.items():
+            new=f'''    @{method}Mapping("/{{id}}/old")\n    @PreAuthorize("hasRole('SELLER')")\n    public OrderView old(@PathVariable Long id) {{ return service.old(id); }}\n    @PostMapping\n'''
+            with self.subTest(method=method):self.assertEqual(backend.DATA in self.areas(path,CONTROLLER,('    @PostMapping\n',new)),wanted)
+        self.assertIn(backend.DATA,self.areas('app/orders.py',FASTAPI,('@router.get(','@router.delete("/orders/{id}")\ndef gone(id: int):\n    return drop(id)\n\n@router.get(')))
+
     def test_the_whole_file_counts_where_every_line_does(self):
         for area,text in {backend.DATA:'interface Orders extends JpaRepository<Order, Long> {\n  int A = 1;\n}\n',backend.MODEL:'@Entity\nclass Order {\n  int A = 1;\n}\n',backend.JOBS:'class Nightly {\n  int A = 1;\n  @Scheduled(cron = "x")\n  void run() { }\n}\n',
                           backend.SETTINGS:'@Configuration\nclass Web {\n  int A = 1;\n}\n',backend.OUTSIDE:'class Shipping {\n  int A = 1;\n  RestTemplate client;\n}\n'}.items():

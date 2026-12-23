@@ -25,6 +25,7 @@ OUTSIDE='servicios externos o comandos del sistema'
 JUDGING='inteligencia artificial o calificación automática'
 SETTINGS='configuración, compilación o despliegue'
 ACCESS='acceso, sesión, permisos o seguridad'
+PERSONAL='datos personales'
 # One line of these files matters as much as the rest: any change to them is full.
 FILES={
     DATA:r'''@(Repository|Modifying|NativeQuery|NamedQuery)\b|@Query\((?!\)|['"]\w+['"]\))|\borg\.apache\.ibatis\b|\b(Jpa|Crud|Mongo|PagingAndSorting|Reactive\w*)Repository\b|\bextends\s+Repository\s*<
@@ -59,6 +60,9 @@ LINES={
         |(?i:\b\w*(tenant|organi[sz]a(tion|cion)_?id|(company|empresa|workspace|owner)_?id)\w*)''',
 }
 FILES,LINES=({area:re.compile(pattern,re.X|(re.S if group is LINES else 0)) for area,pattern in group.items()} for group in (FILES,LINES))
+# One more field in an answer, or in a log, is enough to show it to whoever should not see it.
+PRIVATE=re.compile(r'''(?i:\b\w*(telefono|celular|phone|pasaporte|passport|nacimiento|birth_?(date|day)|domicilio|home_?address|sueldo|salari[oa]|salary|remuneraci|pretension)\w*)
+    |(?<![A-Za-z])(dni|ssn|cv)(?![a-z])|(Dni|Ssn|Cv|DNI|SSN|CV)(?![a-z])|(?i:\b(genero|gender)\b)''',re.X)
 SQL=re.compile(r'(?is)\b(select\b.+\bfrom|insert\s+into|update\s+[\w."]+\s+set|delete\s+from|(alter|drop|create)\s+(unique\s+)?(table|index)|for\s+update)\b')
 # Folder and file names of a backend that say the same; in an interface these words are screens.
 NAMES={DATA:'repository repositories repositorio repositorios dao daos crud queries consultas',
@@ -345,7 +349,8 @@ def surface(path,before,after):
     doors={(key[0],value.guards) for key,value,_ in old}
     access=access or any(key not in kept and (key[0],value.guards) not in doors for key,value,_ in new)
     fresh={text for key,_,text in new if key not in kept}
-    return found,access,fresh
+    deletes=any(re.search(r'(?i)^@?([\w.]+\.)?delete(mapping)?\b|\bRequestMethod\.DELETE\b',str(v)) for key,value,_ in new if key not in kept for v in value.route)
+    return found,access,fresh,deletes
 
 
 def harmless(parameter):
@@ -400,17 +405,21 @@ def review(path,before,after,mentions):
     except UnicodeDecodeError as error:raise Unreadable('texto que no se puede leer') from error
     gone,come=changed(old,new);edited=gone+come;areas=[]
     if not edited:return {'areas':[],'contract':[]}
-    contract,access,fresh=surface(path,old,new)
+    contract,access,fresh,deletes=surface(path,old,new)
     # A permission that goes with a new endpoint is compared with the others, not counted as a word.
     whole='\n'.join(v.text for v in old+new);lines=[v.code for v in edited if not (v.kind=='note' and GUARD.match(v.text))]
     for area,pattern in FILES.items():
         if pattern.search(whole):areas.append(area)
     for area,pattern in LINES.items():
         if area not in areas and any(pattern.search(v) for v in lines):areas.append(area)
+    if deletes and DATA not in areas:areas.append(DATA)
     if LOCKS not in areas and any(locked(v) for v in edited):areas.append(LOCKS)
     if DATA not in areas and any(repeated(v) or any(SQL.search(text) for text in v.strings) for v in edited):areas.append(DATA)
     guards=[Counter(v.text for v in group if v.kind=='note' and GUARD.match(v.text)) for group in (gone,come)]
     if access or guards[0]-guards[1]:areas.append(ACCESS)
+    # Only what is new: a line that already used it may be edited for another reason.
+    private=[Counter(found[0] for v in group for found in PRIVATE.finditer(v.code)) for group in (gone,come)]
+    if private[1]-private[0]:areas.append(PERSONAL)
     areas+=mentions(lines)
     if any(ERRORS.search(v.text) for v in old+new):contract.append('cambia los errores que responde toda la API')
     if any(OTHER_ROUTE.search(v.text) for v in edited):contract.append('cambia rutas que no se pueden comparar')
