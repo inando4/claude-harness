@@ -1,0 +1,47 @@
+{
+  "version": "REEMPLAZAR_CON_QA_VERSION",
+  "lane": "fast",
+  "status": "blocked",
+  "criteria": [
+    {
+      "id": "AC-1",
+      "status": "pending",
+      "evidence": ""
+    }
+  ],
+  "api": {
+    "cases": [
+      {
+        "kind": "requested",
+        "method": "",
+        "path": "",
+        "status": 0,
+        "evidence": ""
+      },
+      {
+        "kind": "invalid",
+        "method": "",
+        "path": "",
+        "status": 0,
+        "evidence": ""
+      },
+      {
+        "kind": "forbidden",
+        "method": "",
+        "path": "",
+        "status": 0,
+        "evidence": ""
+      }
+    ],
+    "withoutPermissions": "",
+    "serverLog": "",
+    "screens": [],
+    "withoutScreens": ""
+  },
+  "artifacts": [],
+  "findings": [],
+  "observations": [],
+  "limitations": [
+    "Plantilla: no es evidencia de una ejecución real."
+  ]
+}

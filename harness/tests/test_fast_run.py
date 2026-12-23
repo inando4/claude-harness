@@ -1,9 +1,10 @@
-"""Two whole jobs with the real installer, command line, prompt hook and processes.
+"""Whole jobs with the real installer, command line, prompt hook and processes.
 
 Only GitHub, Graphify and the desktop tools are fake. The backend holds the controller and the
 frontend is another repository; both have a bare remote behind their GitHub address. The first job
 stays in the fast lane until it is cleaned up. The second is cut in the middle, goes up to the full
-lane and ends up touching both repositories. What the agents would do is written by the test.
+lane and ends up touching both repositories. The third is a small change in the backend, reviewed
+with real calls, that then needs the interface too and stays fast. What the agents would do is written by the test.
 """
 import fcntl
 import json
@@ -20,7 +21,7 @@ import urllib.request
 from test_lane_review import png
 
 BUNDLE=Path(__file__).resolve().parents[1]
-FIRST,SECOND='22222222-2222-4222-8222-222222222222','33333333-3333-4333-8333-333333333333'
+FIRST,SECOND,THIRD='22222222-2222-4222-8222-222222222222','33333333-3333-4333-8333-333333333333','44444444-4444-4444-8444-444444444444'
 GRAPHIFY='''#!/bin/sh
 [ "$1" = . ] && mkdir -p graphify-out && echo '{"nodes":[]}' > graphify-out/graph.json
 exit 0
@@ -63,10 +64,14 @@ elif rest.startswith('compare/'):
 else:sys.exit('Unknown endpoint '+rest)
 print(json.dumps(answer))
 '''
+ORDERS='''def answer():
+    return {'items': []}
+'''
 API='''import http.server,json,sys
+from src.orders import answer
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(200);self.end_headers();self.wfile.write(json.dumps({'items':[]}).encode())
+        self.send_response(200);self.end_headers();self.wfile.write(json.dumps(answer()).encode())
     def log_message(self,*_):pass
 http.server.ThreadingHTTPServer(('127.0.0.1',int(sys.argv[1])),Handler).serve_forever()
 '''
@@ -100,7 +105,7 @@ class FastLaneRunTests(unittest.TestCase):
         self.env={'PATH':str(self.root/'bin')+os.pathsep+os.environ['PATH'],'HOME':str(self.root/'home'),'DISPLAY':':0','LANG':'C.UTF-8'}
         (self.root/'home/.gitconfig').write_text('[user]\n\tname = Harness Test\n\temail = harness@example.invalid\n[init]\n\tdefaultBranch = main\n')
         self.addCleanup(self.stop)
-        self.write(self.back,{'api.py':API,'checks.py':CHECKS,'docs/guide.md':'# Guide\n'})
+        self.write(self.back,{'api.py':API,'src/orders.py':ORDERS,'checks.py':CHECKS,'docs/guide.md':'# Guide\n'})
         self.write(self.front,{'web.py':WEB,'checks.py':CHECKS,'src/index.html':'<h1>Clients</h1><button>Save</button>\n','src/list.css':'button { width: 900px }\n','.gitignore':'.harness/\ngraphify-out/\n'})
         self.git(self.back,'init','-q');self.process(sys.executable,'-B',BUNDLE/'install.py',self.back,cwd=BUNDLE);self.configure()
         for tree in (self.back,self.front):
@@ -205,6 +210,7 @@ class FastLaneRunTests(unittest.TestCase):
         report=self.inspect(job,captures={'desktop':['desk.png'],'phone':['phone.png']})
         self.assertEqual(json.loads(self.cli('qa-check',job,report)),{'valid':True,'errors':[]});self.cli('qa-result',job,report)
         summary=self.approve(job,FIRST)
+        self.assertNotIn('Fusiona',summary)
         for text in ('Carril rápido. Solo cambia la interfaz: 2 líneas','- frontend/src/list.css','no se repitieron','backend-tests ('):self.assertIn(text,summary)
 
         # No document describes the change, so it goes straight to a single PR and to the user's merge.
@@ -232,7 +238,7 @@ class FastLaneRunTests(unittest.TestCase):
         self.cli('qa-start',job);report=Path(self.cli('qa-template',job).strip())
         report.write_text(json.dumps(dict(json.loads(report.read_text()),status='fail',findings=[{'id':'QA-1','severity':'alta','title':'The notice hides the list'}])))
         value=json.loads(self.cli('qa-result',job,report));self.assertEqual((value['stage'],value['lane']['name']),('implementing','full'))
-        (api/'api.py').write_text(API.replace("'items':[]","'items':[],'empty':True"));self.cli('verify',job);value=self.brief(job)
+        (api/'api.py').write_text(API.replace("answer()","dict(answer(),empty=True)"));self.cli('verify',job);value=self.brief(job)
         self.assertEqual((value['notRepeatedChecks'],value['checks']['backend-tests']['status'],self.runs()),([],'passed',{'frontend':2,'backend':1}))
         self.assertIn('"empty": true',urllib.request.urlopen(value['url']).read().decode())
         short=self.inspect(job,captures={'desktop':['desk.png'],'phone':['phone.png']});self.assertIn('Falta evidencia de integración/E2E',self.cli('qa-result',job,short,code=2))
@@ -240,17 +246,46 @@ class FastLaneRunTests(unittest.TestCase):
         report.update(integration='junit.xml',e2e='e2e.xml',migrationVerified=True,artifacts=['desk.png','phone.png','e2e.xml'],
                       repeatableE2E={'framework':'playwright','runner':'playwright-test','command':['npx','playwright','test'],'testFiles':['e2e/list.spec.ts'],'exitCode':0,'passed':1,'report':'e2e.xml'})
         short.write_text(json.dumps(report));self.cli('qa-result',job,short);summary=self.approve(job,SECOND)
-        for text in ('Carril completo.','QA encontró un hallazgo grave.','Cambia archivos fuera de la interfaz: backend/api.py.'):self.assertIn(text,summary)
+        for text in ('Carril completo.','Fusiona primero el PR de backend y después el de frontend','QA encontró un hallazgo grave.','Cambia archivos que no son código de la interfaz ni del backend: backend/api.py.'):self.assertIn(text,summary)
         self.cli('finish',job);self.wait(job,'awaiting_merge')
+        self.assertRegex(json.loads(self.cli('show',job))['publication']['mergeOrder'],r'^Fusiona primero el PR de backend \(https://github.com/owner/backend/pull/2\) y después el de frontend \(https://github.com/owner/frontend/pull/3\)')
         self.assertEqual([(v['repo'],v['title']) for v in self.pulls()[1:]],[('owner/backend','Aviso de lista vacía'),('owner/frontend','Aviso de lista vacía')])
-        self.assertTrue(all('Carril completo. QA encontró un hallazgo grave. Cambia archivos fuera de la interfaz.' in v['body'] for v in self.pulls()[1:]))
+        self.assertTrue(all('Carril completo. QA encontró un hallazgo grave. Cambia archivos que no son código de la interfaz ni del backend.' in v['body'] for v in self.pulls()[1:]))
         self.merge(job);self.wait(job,'completed')
 
         # Nobody's words left the computer, and the user's checkouts are as they were.
         public=self.published(before)
-        self.assertEqual([v for v in ('max-width','No clients yet',"'empty':True",'feat/aviso-de-lista-vacia') if v not in public],[])
+        self.assertEqual([v for v in ('max-width','No clients yet','empty=True','feat/aviso-de-lista-vacia') if v not in public],[])
         self.assertEqual([v for v in ('Rosa','Avisa a','Solo en la lista','Se cumple el pedido','request.md','specs/') if v in public],[])
         self.assertEqual(before,{tree.name:(self.git(tree,'status','--porcelain'),self.git(tree,'rev-parse','HEAD')) for tree in (self.back,self.front)})
+
+    def test_a_small_change_in_the_backend_that_also_needs_the_interface(self):
+        value=self.start(THIRD,'fast La lista debe decir cuántos clientes hay','Total de clientes en la lista');job=value['id'];web,api=(Path(value['worktrees'][v]) for v in ('frontend','backend'))
+        (api/'src/orders.py').write_text(ORDERS.replace("'items': []","'items': [], 'total': 0"));self.cli('verify',job);value=self.brief(job)
+        self.assertEqual((value['stage'],value['lane']['name'],value['lane']['review'],value['lane']['sides'],self.runs()),('ready_for_qa','fast','api',['backend'],{'backend':1}))
+
+        # QA calls the real API of the job; screens alone would not do.
+        report=self.inspect(job,captures={'desktop':['desk.png'],'phone':['phone.png']});self.assertIn('Falta en api.cases',self.cli('qa-result',job,report,code=2))
+        address=value['services']['api']['url'];self.assertTrue(Path(value['services']['api']['log']).is_file())
+        def call(kind,name,path):
+            with urllib.request.urlopen(address+path) as answer:text=f'GET {path} HTTP/1.1\n\nHTTP/1.1 {answer.status}\n{answer.headers}\n{answer.read().decode()}\n'
+            (report.parent/name).write_text(text);return {'kind':kind,'method':'GET','path':path,'status':200,'evidence':name}
+        cases=[call('requested','list.txt','/'),call('invalid','unknown.txt','/?page=x')];(report.parent/'api.log').write_text('No errors\n');self.assertIn('"total": 0',(report.parent/'list.txt').read_text())
+        value=dict(json.loads(report.read_text()),artifacts=['desk.png','phone.png','list.txt','unknown.txt','api.log'],
+                   api={'cases':cases,'withoutPermissions':'A public list','serverLog':'api.log','withoutScreens':'The list does not show it yet'})
+        report.write_text(json.dumps(value));self.assertEqual(json.loads(self.cli('qa-check',job,report)),{'valid':True,'errors':[]})
+        report.write_text(json.dumps(dict(value,status='fail',findings=[{'id':'QA-1','severity':'media','title':'Nobody can see the total'}])));self.cli('qa-result',job,report)
+
+        # The interface joins the same job: one limit, one version and the review of the screens.
+        with (web/'src/index.html').open('a') as f:f.write('<p>Total</p>\n')
+        self.cli('verify',job);value=self.brief(job);self.assertEqual((value['lane']['name'],value['lane']['review'],value['lane']['lines']),('fast','screen',3))
+        self.assertEqual((value['notRepeatedChecks'],self.runs()),([],{'backend':1,'frontend':1}))
+        body=urllib.request.urlopen(value['url']).read().decode();self.assertIn('<p>Total</p>',body);self.assertIn('"total": 0',body)
+        self.cli('qa-result',job,self.inspect(job,captures={'desktop':['desk.png'],'phone':['phone.png']}));summary=self.approve(job,THIRD)
+        for text in ('Carril rápido. Cambia la interfaz y el backend: 3 líneas','- backend/src/orders.py','Fusiona primero el PR de backend y después el de frontend'):self.assertIn(text,summary)
+        out=self.cli('finish',job);self.assertRegex(out,'Fusiona primero el PR de backend .*/pull/1. y después el de frontend .*/pull/2');self.wait(job,'awaiting_merge')
+        self.assertEqual([v['repo'] for v in self.pulls()],['owner/backend','owner/frontend']);self.assertRegex(self.brief(job)['publication']['mergeOrder'],'^Fusiona primero el PR de backend .*/pull/1')
+        self.assertTrue(all('Carril rápido.' in v['body'] for v in self.pulls()));self.merge(job);self.wait(job,'completed');self.assertNotIn('mergeOrder',json.loads(self.cli('show',job))['publication'])
 
 
 if __name__=='__main__':unittest.main()

@@ -2,7 +2,7 @@
 
 **Distribución pública · 2026-12-22.** Claude Code nativo, una spec por conversación, subagentes por etapa y controlador Python. El modo predeterminado conserva la conversación donde escribes `/harness specs/Ready/mi-feature.md`, incluida la aprobación humana. El modo anterior de sesión gestionada queda como opción técnica.
 
-Modelo y esfuerzo: `/harness` y los agentes de implementación, QA y documentación declaran `model: inherit`: usan el modelo activo de la sesión principal. Al invocar o reanudar agentes no se pasa un modelo explícito. Los archivos declaran `effort: xhigh`; cambiar el modelo no cambia esta preferencia y los niveles disponibles dependen del modelo. En el [carril rápido](#cambios-pequeños-de-interfaz-el-carril-rápido), el coordinador pide `high` para implementador y QA si la herramienta de agentes lo permite.
+Modelo y esfuerzo: `/harness` y los agentes de implementación, QA y documentación declaran `model: inherit`: usan el modelo activo de la sesión principal. Al invocar o reanudar agentes no se pasa un modelo explícito. Los archivos declaran `effort: xhigh`; cambiar el modelo no cambia esta preferencia y los niveles disponibles dependen del modelo. En el [carril rápido](#cambios-pequeños-el-carril-rápido), el coordinador pide `high` para implementador y QA si la herramienta de agentes lo permite.
 
 Elige el modelo en tu sesión antes de ejecutar `/harness specs/mi-feature.md`. No hace falta repetir setup. Abre una sesión nueva para cargar las definiciones actualizadas; los trabajos y agentes ya iniciados conservan su configuración. Herencia documentada por Claude Code para [skills](https://code.claude.com/docs/en/skills#frontmatter-reference) y [subagentes](https://code.claude.com/docs/en/sub-agents#choose-a-model). No se lanzó una llamada al modelo para validar este cambio.
 
@@ -41,6 +41,7 @@ Cada instalación tiene un controlador en un repositorio principal (normalmente 
 | [Conversación y consentimiento](../harness/conversation.py) | Vincular sesión, solicitar revisión y registrar la respuesta explícita del usuario |
 | [Pedido del chat](../harness/request.py) | Guardar las palabras exactas de `/harness fast` y crear con ellas la spec interna |
 | [Carril](../harness/lane.py) | Decidir con el cambio real si basta el carril rápido, subir al completo y validar el QA acotado |
+| [Cambio del backend](../harness/backend_change.py) | Leer un cambio pequeño del backend: operaciones delicadas y qué rompe de la API |
 | [Autorización de specs](../harness/spec_readiness.py) | Borrador por defecto, permiso por versión y comprobación antes de preparar recursos |
 | [Carpetas de specs](../harness/spec_layout.py) | Movimientos de archivos/carpetas, enlaces, colisiones y respaldo privado |
 | [Corrección del PR](../harness/correction.py) | Corregir un PR ya publicado: contenido exacto, confirmación, barreras y reanudación |
@@ -110,7 +111,7 @@ Referencia técnica para ajustes avanzados: las plantillas genéricas empiezan c
 | `services` | Lista en orden de arranque: name, repo opcional, command, cwd, env, healthPath y artifacts (archivos/carpetas construidos) |
 | `previewService` | Servicio cuya URL recibes para revisión; por defecto el primero |
 | `env` | Variables comunes explícitas; nunca credenciales del origen |
-| `fastLane` | Opcional: ajusta o desactiva el [carril rápido](#cambios-pequeños-de-interfaz-el-carril-rápido), que funciona sin esta sección |
+| `fastLane` | Opcional: ajusta o desactiva el [carril rápido](#cambios-pequeños-el-carril-rápido), que funciona sin esta sección |
 
 Ejemplo mínimo para dos repositorios hermanos, configurado por `/harness setup` desde el backend:
 
@@ -199,7 +200,7 @@ python3 harness/harness.py prepare mejora --spec specs/mejora.md --branch feat/m
 python3 harness/harness.py launch mejora
 ```
 
-### Cambios pequeños de interfaz: el carril rápido
+### Cambios pequeños: el carril rápido
 
 Para un ajuste pequeño no hace falta escribir una spec. En una sesión nueva:
 
@@ -207,25 +208,26 @@ Para un ajuste pequeño no hace falta escribir una spec. En una sesión nueva:
 /harness fast En la lista de clientes, el botón Guardar no se ve en el celular
 ```
 
-Ese mensaje es la autorización: el hook guarda tus palabras exactas para esa conversación y `start --request` crea con ellas una spec interna con dos criterios: que se cumpla el pedido y que lo demás de las pantallas tocadas siga funcionando. Claude solo aporta un título corto, que se publica en la rama y el PR, y aclaraciones con lo que respondas a sus preguntas, marcadas como escritas por él; si contradicen tu pedido, prevalece tu pedido. La spec interna queda en `.harness/runs/<id>/request.md` con el resto del trabajo: no llega a tus repositorios ni al PR. Un cambio que solo toca la interfaz abre así un único PR, salvo que haya que actualizar un documento de otro repositorio.
+Ese mensaje es la autorización: el hook guarda tus palabras exactas para esa conversación y `start --request` crea con ellas una spec interna con dos criterios: que se cumpla el pedido y que lo demás de las pantallas o la API tocadas siga funcionando. Claude solo aporta un título corto, que se publica en la rama y el PR, y aclaraciones con lo que respondas a sus preguntas, marcadas como escritas por él; si contradicen tu pedido, prevalece tu pedido. La spec interna queda en `.harness/runs/<id>/request.md` con el resto del trabajo: no llega a tus repositorios ni al PR. Se abre un PR por cada repositorio que cambia, también si solo cambia un documento. Si son varios, la revisión que lees antes de aprobar y el mensaje final dicen el orden: primero el que sirve la API y al final el de la interfaz, que es el del servicio declarado en `previewService`.
 
 **El carril lo decide el controlador, no Claude.** En cada `verify` compara el cambio real de cada repositorio con su base. Es rápido solo si se cumple todo; si no, o ante cualquier duda, es el completo y lista todos los motivos:
 
 | Condición | Cómo se mide |
 |---|---|
-| Solo cambia la interfaz | Archivos dentro de la carpeta (`repo` y `cwd`) del servicio de `previewService`, o de su suite E2E |
-| Hasta 150 líneas de producto | Añadidas más borradas, con los archivos nuevos. No cuentan tests, documentación ni specs |
+| Solo cambia la interfaz, código normal del backend o ambos | Interfaz: la carpeta (`repo` y `cwd`) del servicio de `previewService` y su suite E2E. Backend: la de los demás servicios; si es la raíz del repositorio, solo sus carpetas de código (`src`, `app`, `lib`, `server`, `api`, `internal`, `backend`). El propio harness, CI, Docker, scripts y herramientas no cuentan como backend |
+| Hasta 150 líneas de producto | En total, sumando los repositorios: añadidas más borradas, con los archivos nuevos. No cuentan tests, documentación ni specs |
 | Sin migraciones | Tampoco otros archivos SQL |
-| Sin zonas sensibles | Palabras de la ruta, en español o inglés, sobre sesión, permisos y seguridad, pagos o mensajes automáticos; el código que guarda o envía la sesión y las líneas que comprueban roles o permisos, aunque la ruta no lo diga; dependencias; configuración, compilación y despliegue; código que no corre en el navegador, como una API o archivos Python, PHP o Java; app móvil nativa |
-| Todo se puede medir | Una imagen o fuente sí; otro binario, un enlace o código minificado, no |
+| La API sigue sirviendo a quien ya la usa | Se compara el código de antes y el de ahora. Se puede añadir un campo opcional, un parámetro opcional o un endpoint protegido como sus vecinos. Quitar, renombrar o cambiar una ruta, método, parámetro, campo, tipo, estado o rechazo, o exigir un dato nuevo, es completo |
+| Sin zonas sensibles | Palabras de la ruta, en español o inglés, sobre sesión, permisos y seguridad, pagos o mensajes automáticos; el código que guarda o envía la sesión y las líneas que comprueban roles o permisos, aunque la ruta no lo diga; dependencias; configuración, compilación y despliegue; código dentro de la interfaz que no corre en el navegador; app móvil nativa. En el backend, además: consultas, borrados y cambios masivos, tablas, transacciones y bloqueos, caché, tareas programadas y colas, servicios externos, inteligencia artificial y calificación automática |
+| Todo se puede medir | Una imagen o fuente sí; otro binario, un enlace, código minificado o un backend que no sea Java, JavaScript, TypeScript o Python, no |
 | Nadie pidió el completo | Tú, con `/harness full specs/Ready/mi-feature.md`, o quien coordina o revisa |
 
 Una spec normal también puede ir por el rápido si su cambio cumple; la spec viaja, como siempre, en el PR de su repositorio. Esto es lo que cambia:
 
 | | Rápido | Completo |
 |---|---|---|
-| QA | Otro agente, con Chrome visible, clon y previews reales, solo en las pantallas tocadas: el caso pedido, uno vacío o de error, consola y red, en escritorio y teléfono | Exploración amplia y E2E repetibles |
-| Reporte | Versión vigente, todos los criterios con evidencia, inspección visual, escenarios y capturas de escritorio y teléfono tomadas en esa revisión. E2E e integración, solo si se ejecutan | Sin cambios |
+| QA | Otro agente, con Chrome visible, clon y previews reales, solo en lo tocado. Si cambió la interfaz: el caso pedido, uno vacío o de error, consola y red, en escritorio y teléfono. Si solo cambió el backend: llamadas reales a la API con el caso pedido, uno inválido o vacío y uno sin permiso, el registro del servidor y una pantalla que lo use, si existe | Exploración amplia y E2E repetibles |
+| Reporte | Versión vigente, todos los criterios con evidencia, y pruebas tomadas en esa revisión: capturas de escritorio y teléfono, o un archivo por llamada con la petición y la respuesta, sin contraseñas ni tokens. El controlador decide cuál corresponde. E2E e integración, solo si se ejecutan | Sin cambios |
 | Documentación | Solo si un documento existente describe lo que cambió | Siempre se revisa |
 | Esfuerzo de implementador y QA | `high` | `xhigh` |
 
@@ -246,7 +248,7 @@ No necesita configuración. Si el proyecto sirve la interfaz desde la raíz de u
 }
 ```
 
-`maxLines` admite de 1 a 1000. `paths` sustituye a la carpeta por defecto y `sensitivePaths` se suma a las zonas incluidas; en ambos, `{"repo": "nombre", "glob": "ruta"}` señala otro repositorio. Cambiar la configuración exige repetir setup.
+`maxLines` admite de 1 a 1000. `paths` sustituye a la carpeta por defecto de la interfaz y `sensitivePaths` se suma a las zonas incluidas; en ambos, `{"repo": "nombre", "glob": "ruta"}` señala otro repositorio. Cambiar la configuración exige repetir setup.
 
 ### Preguntas y continuación
 
@@ -292,7 +294,7 @@ Solo entonces actúa el documentalista: actualiza lo afectado en `/docs`, specs 
 - **Comprobaciones genéricas:** instalación durante preparación → checks/build ejecutados o reutilizados con evidencia vigente → migración → integrationChecks nuevos → Graphify → servicios saludables. Conserva cada preview mientras sus fuentes, artefactos, entorno e identidad sigan vigentes; reinicia solo lo invalidado. Exige tests ejecutados, sin fallos ni omisiones. Comprueba que los puertos pertenezcan a los procesos del trabajo, incluidos hijos de lanzadores como npm.
 - **Exploración de QA:** Playwright MCP controla Chrome visible para investigar caminos alternativos, errores, límites, navegación, permisos y persistencia. QA observa capturas, consola y red, y registra escenarios/hallazgos. No se limita al recorrido feliz de la spec.
 - **E2E repetibles:** archivos de tests Playwright versionables con aserciones y datos aislados, ejecutados por CLI/runner (Playwright Test en JS/TS o Playwright Java/JUnit existente). Se ejecutan en headless, sin abrir ventanas. El comando normal de Playwright Test ya usa este modo; no usar `--headed`, `--ui`, `--debug` ni variables de debug que lo cambien. Conservar el motor/canal requerido por el proyecto; solo abrir E2E con ventana para depuración solicitada explícitamente por el usuario. La exploración MCP mantiene Chrome visible. Se registra comando, tests aprobados, código de salida e informe; los bugs exploratorios reproducibles se convierten en regresiones cuando sea viable. Los tests que requieren el preview se ejecutan por QA tras su arranque. Añadir tests exige recheck y QA de la versión final.
-- **QA:** exige versión vigente, criterios con evidencia, reporte sin hallazgos pendientes, declaración de Chrome visible/inspección visual/migraciones y archivos de evidencia existentes. El reporte exige `exploration` y `repeatableE2E` separados; no acepta exploración MCP como única prueba E2E. En el carril rápido el reporte es más corto, pero exige capturas propias de escritorio y teléfono. Estos controles no demuestran por sí solos que el agente cubrió todos los criterios: revisa el reporte. Los tests que añada QA requieren repetir comprobaciones antes de su pass final.
+- **QA:** exige versión vigente, criterios con evidencia, reporte sin hallazgos pendientes, declaración de Chrome visible/inspección visual/migraciones y archivos de evidencia existentes. El reporte exige `exploration` y `repeatableE2E` separados; no acepta exploración MCP como única prueba E2E. En el carril rápido el reporte es más corto, pero exige capturas propias de escritorio y teléfono, o llamadas reales a la API si solo cambió el backend. Estos controles no demuestran por sí solos que el agente cubrió todos los criterios: revisa el reporte. Los tests que añada QA requieren repetir comprobaciones antes de su pass final.
 - **Aprobación:** huella de archivos nuevos/modificados/eliminados, configuración, snapshot, conexión e historial de migración. Cambiar el producto después de QA impide aprobar hasta revalidar. La documentación espera confirmación interactiva del usuario.
 
 Secuencia: `preparing → implementing → checking → ready_for_qa → qa → awaiting_human_approval → documenting → publishing → awaiting_ci → awaiting_merge → cleaning → completed`. Fallos producen `blocked`, correcciones vuelven a implementación y al agotar intentos se pasa a `paused`. Una corrección confirmada en un PR publicado solo vuelve a `awaiting_ci`. Son quince ciclos por defecto contando fallos de tests/producto, reportes QA `fail` y feedback. Preguntas, QA `blocked`, timeouts detectados y fallos de migración/infraestructura no consumen ciclos; requieren resolver el impedimento, sin reintentos automáticos. No se mide todavía un presupuesto acumulado de tokens por trabajo.

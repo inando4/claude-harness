@@ -267,6 +267,9 @@ def pull_requests(s):
     if s['stage'] not in DONE and any(v['redOptionalChecks'] for v in result.values()):
         value['notice'] = ('Hay checks no obligatorios en rojo. No impiden fusionar: el usuario decide si se corrigen en el mismo PR '
                            '(review-correction) o si fusiona igual.')
+    waiting = [name for name, row in result.items() if row['state'] != 'merged']
+    order = runtime_module('lane').merge_note(CoreContext(), waiting, lambda name: f"{name} ({result[name]['url']})") if s['stage'] not in DONE else None
+    if order: value['mergeOrder'] = order
     if pending_correction(s):
         value['recovery'] = ('Corrección '+pending_correction(s)['id']+' confirmada y sin terminar: finalize '+s['id']+' la retoma. '
                              'Si hay que cambiar su contenido, corrígelo y repite review-correction.')
@@ -286,7 +289,7 @@ def diagnostic(s):
         published=pull_requests(s)
         if published:
             for name,row in published['pullRequests'].items():value['publication']['repositories'][name]['redOptionalChecks']=row['redOptionalChecks']
-            value['publication'].update({k:published[k] for k in ('corrections','notice','recovery') if published.get(k)})
+            value['publication'].update({k:published[k] for k in ('mergeOrder','corrections','notice','recovery') if published.get(k)})
         worker=s['publication'].get('worker')
         alive=bool(worker and worker.get('start') and process_identity(worker['pid'])==worker['start'])
         value['publication']['workerStatus']='running' if alive else 'stopped' if worker else 'unknown'
@@ -1100,7 +1103,9 @@ def criteria_ids(s):
 
 
 def report_example(s):
-    return 'harness/qa-report-fast.example.json' if runtime_module('lane').fast(s) else 'harness/qa-report.example.json'
+    lane = runtime_module('lane')
+    if not lane.fast(s): return 'harness/qa-report.example.json'
+    return 'harness/qa-report-fast-api.example.json' if lane.form(s) == 'api' else 'harness/qa-report-fast.example.json'
 
 
 def report_errors(report, s):
@@ -1113,14 +1118,16 @@ def report_errors(report, s):
     check(isinstance(report.get('status'), str) and report.get('status') in {'pass', 'fail', 'blocked'}, 'status debe ser pass, fail o blocked (no passed).')
     check(isinstance(report.get('findings'), list), 'findings debe ser una lista de hallazgos pendientes.')
     bounded = runtime_module('lane').fast(s)
+    # Without a change in the interface, the real calls to the API take the place of the screens.
+    called = bounded and runtime_module('lane').form(s) == 'api'
     if bounded: errors += runtime_module('lane').report_errors(CoreContext(), s, report, criteria_ids(s))
     if report.get('status') != 'pass': return errors
     check(report.get('findings') == [], 'No puede pasar QA con hallazgos pendientes.')
-    check(report.get('browser') == 'chrome' and report.get('headed') is True, 'QA requiere Google Chrome visible.')
+    check(called or report.get('browser') == 'chrome' and report.get('headed') is True, 'QA requiere Google Chrome visible.')
     criteria = report.get('criteria', [])
     check(isinstance(criteria, list) and bool(criteria) and all(isinstance(c, dict) and c.get('status') == 'pass' and c.get('evidence') for c in criteria),
           'Cada criterio requiere status pass y evidencia.')
-    check((bounded or not has_database() or report.get('migrationVerified') is True) and report.get('visualInspection') is True,
+    check((bounded or not has_database() or report.get('migrationVerified') is True) and (called or report.get('visualInspection') is True),
           'Falta validación de migraciones o inspección visual.')
     check(bounded or bool(report.get('integration')) and bool(report.get('e2e')), 'Falta evidencia de integración/E2E.')
     evidence = report.get('artifacts', [])
@@ -1128,14 +1135,14 @@ def report_errors(report, s):
     if not isinstance(evidence, list): evidence = []
     exploration = report.get('exploration', {})
     if not isinstance(exploration, dict): exploration = {}
-    check(exploration.get('tool') == 'playwright-mcp' and bool(exploration.get('scenarios')) and bool(exploration.get('evidence')), 'Falta exploración con Playwright MCP.')
+    check(called or exploration.get('tool') == 'playwright-mcp' and bool(exploration.get('scenarios')) and bool(exploration.get('evidence')), 'Falta exploración con Playwright MCP.')
     repeatable = report.get('repeatableE2E', {})
     if not isinstance(repeatable, dict): repeatable = {}
     omitted = bounded and 'repeatableE2E' not in report
     check(omitted or repeatable.get('framework') == 'playwright' and bool(repeatable.get('runner')) and bool(repeatable.get('command')) and bool(repeatable.get('testFiles')) and
           type(repeatable.get('exitCode')) is int and repeatable['exitCode'] == 0 and type(repeatable.get('passed')) is int and repeatable['passed'] > 0 and bool(repeatable.get('report')),
           'Faltan tests E2E repetibles de Playwright ejecutados con éxito.' + (' En el carril rápido son opcionales: quita repeatableE2E si no los ejecutaste.' if bounded else ''))
-    check(isinstance(exploration.get('evidence'), list) and all(name in evidence for name in exploration['evidence']) and (omitted or repeatable.get('report') in evidence),
+    check((called or isinstance(exploration.get('evidence'), list)) and all(name in evidence for name in exploration.get('evidence') or []) and (omitted or repeatable.get('report') in evidence),
           'Las evidencias MCP y el informe CLI deben aparecer en artifacts.')
     for name in evidence:
         if not isinstance(name, str): continue
@@ -1152,7 +1159,7 @@ def validate_report(report, s):
 def qa_template(s):
     require(s['stage'] == 'qa' and s.get('qaVersion'), 'Ejecuta qa-start antes de preparar el reporte.')
     # Another name per lane: escalating during a review must not keep the short form.
-    path = jobdir(s['id']) / 'artifacts' / ('qa-report-' + s['qaVersion'] + ('-fast' if runtime_module('lane').fast(s) else '') + '.json')
+    path = jobdir(s['id']) / 'artifacts' / ('qa-report-' + s['qaVersion'] + Path(report_example(s)).name[len('qa-report'):-len('.example.json')] + '.json')
     if not path.exists():
         report = json.loads((ROOT / report_example(s)).read_text())
         report['version'] = s['qaVersion']
@@ -1176,6 +1183,7 @@ def brief(s):
     value['cycleLimit']=s.get('maxCycles',cfg['maxCorrectionCycles'])
     value['conversation']=s.get('conversation')
     value['qaContext']=s.get('qaContext')
+    value['services']={name:{'url':f"http://127.0.0.1:{(s.get('ports') or {}).get(name)}",'log':row.get('log')} for name,row in s.get('previews',{}).items()}
     value['browser']={'tool':'harness_browser_start','job':s['id'],'version':s.get('qaVersion'),'isolated':True}
     value['qaCheckpoint']=runtime_module('qa_context').checkpoint_brief(CoreContext(),s)
     value['feedback']=s.get('feedback')
@@ -1295,6 +1303,8 @@ def finish(s):
             s['finalizationError']=str(error)
             save(s,'publication_blocked');raise
         finalization_module().start(CoreContext(),s)
+        order=(pull_requests(s) or {}).get('mergeOrder')
+        if order:print(order)
     else:
         runtime_module('spec_status').prepare(CoreContext(),s)
         runtime_module('spec_status').complete(CoreContext(),s)

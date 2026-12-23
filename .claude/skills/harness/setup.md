@@ -38,7 +38,7 @@ La aprobación humana autoriza documentación, PR y limpieza tras CI. El control
 
 ## Carril rápido
 
-Funciona sin configurar nada: la interfaz es la carpeta (`repo` y `cwd`) del servicio de `previewService`. Añade `fastLane` a `harness/config.json` solo si el usuario quiere cambiarlo, o si el proyecto no separa la interfaz en un repositorio o carpeta propios. En ese caso `setup` termina igual y los trabajos usan el carril completo: dilo y ofrece declarar `paths`.
+Funciona sin configurar nada: la interfaz es la carpeta (`repo` y `cwd`) del servicio de `previewService` y el backend, la de los demás servicios. Añade `fastLane` a `harness/config.json` solo si el usuario quiere cambiarlo, o si el proyecto no separa la interfaz en un repositorio o carpeta propios. En ese caso `setup` termina igual y los trabajos usan el carril completo: dilo y ofrece declarar `paths`.
 
 ```json
 "fastLane": {
@@ -49,7 +49,7 @@ Funciona sin configurar nada: la interfaz es la carpeta (`repo` y `cwd`) del ser
 }
 ```
 
-Todos los campos son opcionales. `enabled: false` envía todo al carril completo. `maxLines` admite de 1 a 1000 líneas de producto. `paths` sustituye a la carpeta por defecto: declara solo vistas, estilos y componentes que corren en el navegador, nunca controladores, API ni datos. `sensitivePaths` se suma a las zonas sensibles incluidas, que no se pueden quitar. Una ruta sin `repo` es del repositorio de la interfaz; para otro usa `{"repo": "nombre", "glob": "ruta"}`. Cambiar la configuración obliga a repetir `setup --validate` sin trabajos abiertos: no lo hagas por iniciativa propia.
+Todos los campos son opcionales. `enabled: false` envía todo al carril completo. `maxLines` admite de 1 a 1000 líneas de producto. `paths` sustituye a la carpeta por defecto de la interfaz: declara solo vistas, estilos y componentes que corren en el navegador, nunca controladores, API ni datos. `sensitivePaths` se suma a las zonas sensibles incluidas, que no se pueden quitar. Una ruta sin `repo` es del repositorio de la interfaz; para otro usa `{"repo": "nombre", "glob": "ruta"}`. Cambiar la configuración obliga a repetir `setup --validate` sin trabajos abiertos: no lo hagas por iniciativa propia.
 
 En ambos carriles, una suite no se repite si sus archivos son iguales a los de la base. Para eso su paso de `checks` necesita `cache: true`, `usesDatabase: false` e `inputs` explícitos, sin `outputs` y sin que otro paso dependa de él. `verify --force` la ejecuta de todos modos.
 
