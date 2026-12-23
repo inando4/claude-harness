@@ -112,6 +112,11 @@ def job_inventory(s):
     return {name: inventory(tree) for name, tree in repository_roots(s).items()}
 
 
+def has_document_map():
+    """Projects without one behave as if the map did not exist."""
+    return config().get('documentation') is not None
+
+
 def validate_config():
     cfg = config()
     require(cfg.get('schemaVersion') == 2, 'Se requiere config schemaVersion 2; no reanudes estados v1 sin adaptación.')
@@ -133,6 +138,7 @@ def validate_config():
     require(all(re.fullmatch(r'[a-z][a-z0-9_]*', n) for n in names), 'Nombre de servicio inválido.')
     require(cfg.get('previewService', names[0]) in names, 'previewService debe ser uno de los servicios.')
     if 'fastLane' in cfg:runtime_module('lane').validate(CoreContext())
+    if has_document_map():runtime_module('doc_map').validate(CoreContext())
 
 
 def controller_version():
@@ -976,6 +982,7 @@ def verify(s, force=False):
     if s.get('synchronization'):
         result=runtime_module('synchronization').sync(CoreContext(),s)
         if s['stage'] in {'documenting','awaiting_human_approval'}:return result
+    if has_document_map():runtime_module('doc_map').before_checks(CoreContext(),s)
     require(not s.get('migrationFailed'), 'Migración fallida: el usuario debe ejecutar reset-db antes de reintentar.')
     try:
         db_info(s)
@@ -1188,6 +1195,7 @@ def brief(s):
     value['qaCheckpoint']=runtime_module('qa_context').checkpoint_brief(CoreContext(),s)
     value['feedback']=s.get('feedback')
     value['scopeDecisions']=s.get('scopeDecisions',[])
+    if has_document_map():value['documentation']=runtime_module('doc_map').brief(CoreContext(),s)
     value['publication']=pull_requests(s)
     value['specCompletion']=s.get('specCompletion')
     value['bases']=repositories_module().bases(CoreContext(),s) if s.get('repositories') else {}
@@ -1265,6 +1273,7 @@ def finish(s):
             ', o revísala otra vez con review-correction si hay que cambiar su contenido.')
     require((s['stage']=='documenting' or retrying) and s.get('approval'), 'Falta aprobación humana.')
     require(job_fingerprint(s, product_only=True) == s['productBaseline'], 'Documentación cambió el producto: revalidar.')
+    if has_document_map():runtime_module('doc_map').close(CoreContext(),s)
     if not retrying:runtime_module('spec_status').stage_tracked(CoreContext(),s)
     now = job_inventory(s)
     baseline = s['docsBaseline']
@@ -1545,6 +1554,7 @@ def doctor():
         checks['dockerServer'] = 'INACCESIBLE'
     checks['snapshot'] = ('Se exige --snapshot y --safe-snapshot; nunca se obtiene del origen automáticamente.'
                           if has_database() else 'No requerido: proyecto explícitamente sin base de datos.')
+    if has_document_map():checks['documentation'] = runtime_module('doc_map').notices(CoreContext(), patterns=True) or 'OK'
     print(json.dumps(checks, indent=2, ensure_ascii=False))
     return 1 if 'FALTA' in checks.values() or checks['dockerServer'] == 'INACCESIBLE' else 0
 
@@ -1582,6 +1592,7 @@ def main():
     mode = p.add_mutually_exclusive_group()
     mode.add_argument('--validate', action='store_true')
     mode.add_argument('--refresh-tests', action='store_true', help='Renovar solo preflight estático sin ejecutar suites ni restaurar DB.')
+    mode.add_argument('--docs', action='store_true', help='Leer documentos e historial para proponer o revisar el mapa de documentación; no cambia nada.')
     p.add_argument('--snapshot')
     p.add_argument('--safe-snapshot', action='store_true')
     p.add_argument('--test-account')
@@ -1618,6 +1629,7 @@ def main():
         if name == 'review-correction': p.add_argument('--session-id', help='Conversación del trabajo; en la terminal usa approve-correction.')
         if name == 'sync':p.add_argument('--after',help='Esperar una dependencia explícita del mismo proyecto antes de integrar.')
         if name == 'verify': p.add_argument('--force',action='store_true')
+        if name in {'verify','recheck','finish'}: p.add_argument('--unchanged',nargs=2,action='append',metavar=('documento','motivo'),help='Documento del mapa que no necesita cambios, con un motivo que se publica en el PR.')
         if name in {'qa-result','qa-check','qa-checkpoint'}: p.add_argument('report')
         if name == 'metrics': p.add_argument('--transcript', help='Conversación local de esta sesión; lectura bajo demanda.')
         if name == 'approve': p.add_argument('--version', required=True)
@@ -1645,7 +1657,8 @@ def main():
         require(a.validate or not (a.snapshot or a.safe_snapshot or a.test_account), 'Usa --validate para guardar un snapshot.')
         module = setup_module()
         result = (module.validate(CoreContext(), a) if a.validate else
-                  module.refresh_tests(CoreContext()) if a.refresh_tests else module.inspect(CoreContext()))
+                  module.refresh_tests(CoreContext()) if a.refresh_tests else
+                  runtime_module('doc_map').survey(CoreContext()) if a.docs else module.inspect(CoreContext()))
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0
     if a.command == 'start': setup_module().start(CoreContext(), a); return 0
@@ -1670,6 +1683,7 @@ def main():
     patience = 60 if a.command in {'review-correction', 'accept-correction', 'approve-correction'} else 0
     with lock('job-' + jobdir(a.job).name, blocking=False, wait=patience):
         s = load(a.job)
+        if getattr(a, 'unchanged', None): runtime_module('doc_map').explain(CoreContext(), s, a.unchanged)
         if a.command == 'show': print(json.dumps(diagnostic(s), indent=2, ensure_ascii=False))
         elif a.command == 'brief': print(json.dumps(brief(s), indent=2, ensure_ascii=False))
         elif a.command == 'review': print(json.dumps(runtime_module('conversation').request(CoreContext(), s, a.session_id), ensure_ascii=False))

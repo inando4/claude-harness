@@ -1,6 +1,6 @@
 # Configuración asistida del harness
 
-Objetivo: que el usuario no tenga que rellenar JSON ni averiguar comandos. Tú descubres, configuras y validas; pregunta solo decisiones que no puedas resolver con evidencia. Esta autorización permite editar `harness/config.json` y ajustes mínimos necesarios para emitir informes de pruebas; no permite extraer datos de producción ni aprobar funcionalidades.
+Objetivo: que el usuario no tenga que rellenar JSON ni averiguar comandos. Tú descubres, configuras y validas; pregunta solo decisiones que no puedas resolver con evidencia. Esta autorización permite editar `harness/config.json` y ajustes mínimos necesarios para emitir informes de pruebas y, solo si el usuario acepta, crear la base de documentos de un proyecto que no tiene o añadir a su `CLAUDE.md` la tabla de documentos; no permite extraer datos de producción ni aprobar funcionalidades.
 
 1. Confirma la raíz Git/controlador y que no exista `.harness-parent.json`. Ejecuta `python3 harness/harness.py setup`: es una inspección, no ejecuta scripts. Si hay trabajos abiertos, conserva la configuración: no cambies hashes manualmente. Para el fallo específico de Flyway Docker host con conexión rechazada, el operador dispone de `repair-flyway-network <id>` con comprobaciones y preflight; el agente no lo ejecuta por su cuenta. No sobrescribas un setup funcional para volver a una plantilla. Si está configurado, verifica sus supuestos antes de cambiar algo.
 2. Consulta Graphify para arquitectura y relaciones. Si falta o está desactualizado, `graphify . --code-only` y espera. Lee los manifests, lockfiles, scripts, configuración de tests/migraciones y documentación pertinente que indique la inspección. No leas `.env`, claves ni credenciales del origen. Elige el gestor indicado por el lockfile. Sigue las instrucciones del repositorio; no uses codebase-memory-mcp.
@@ -12,7 +12,7 @@ Objetivo: que el usuario no tenga que rellenar JSON ni averiguar comandos. Tú d
    `python3 harness/harness.py setup --validate --snapshot /ruta/backup.dump --safe-snapshot --test-account cuenta-sintetica`
 
    Guarda únicamente ruta, hash e identificador de cuenta en `.harness/setup.json`, fuera de Git; no contraseñas. Si no hay backup, puedes terminar la configuración con estado `needs_snapshot`. No sustituyas la copia por una base vacía.
-7. Cuando el JSON esté completo, pon `needsConfiguration: false` y ejecuta `python3 harness/harness.py setup --validate` (o el comando con snapshot anterior). Corrige errores deducibles y repite. Esta validación comprueba esquema y herramientas; con PostgreSQL también restaura el backup autorizado en un clon desechable y ejecuta `migrationSetup` y el comando real de `migrate` sobre copias temporales de los repositorios. Solo guarda `databasePreflight: passed` si funciona y limpia su clon. Si falla, setup queda `blocked`, no listo. `runtimeValidation: pending` sigue indicando que faltan las pruebas completas, el preview y QA. Configura `migrationSetup` si el migrador necesita dependencias o un build; no presupongas que estarán instalados en un checkout nuevo. Si faltan herramientas que requieren instalación o autenticación, presenta únicamente ese impedimento; no cambies a API de pago. No alteres una instalación global automáticamente.
+7. Acuerda con el usuario el [mapa de documentación](#mapa-de-documentación), sin retrasar el resto si prefiere no tenerlo. Cuando el JSON esté completo, pon `needsConfiguration: false` y ejecuta `python3 harness/harness.py setup --validate` (o el comando con snapshot anterior). Corrige errores deducibles y repite. Esta validación comprueba esquema y herramientas; con PostgreSQL también restaura el backup autorizado en un clon desechable y ejecuta `migrationSetup` y el comando real de `migrate` sobre copias temporales de los repositorios. Solo guarda `databasePreflight: passed` si funciona y limpia su clon. Si falla, setup queda `blocked`, no listo. `runtimeValidation: pending` sigue indicando que faltan las pruebas completas, el preview y QA. Configura `migrationSetup` si el migrador necesita dependencias o un build; no presupongas que estarán instalados en un checkout nuevo. Si faltan herramientas que requieren instalación o autenticación, presenta únicamente ese impedimento; no cambies a API de pago. No alteres una instalación global automáticamente.
 8. Entrega un resultado breve: stack/servicios detectados, archivos ajustados, estado, cualquier pendiente y la siguiente orden `/harness specs/mi-feature.md`. La primera spec hará la verificación real en worktree y clon aislados; solo tras `verify` exitoso registra validación de ejecución. No afirmes que restauración, build, tests o Chrome pasaron durante setup si solo corriste doctor. No generes documentos por ejecución.
 
 Para el uso diario el usuario no debe recordar ID, rama, puertos ni ruta del backup: `start` los resuelve o reutiliza. Antes del primer inicio de una spec, comprueba `spec-status`: la redacción empieza en borrador y `/harness ready <ruta>` solicita la autorización de esa versión. Setup no autoriza specs y la confirmación de readiness no inicia trabajos. Si los manifests de cualquiera de los repositorios cambian o el backup se sustituye, el controlador pide setup otra vez. Una respuesta de configuración nunca es una aprobación final de producto.
@@ -52,6 +52,45 @@ Funciona sin configurar nada: la interfaz es la carpeta (`repo` y `cwd`) del ser
 Todos los campos son opcionales. `enabled: false` envía todo al carril completo. `maxLines` admite de 1 a 1000 líneas de producto. `paths` sustituye a la carpeta por defecto de la interfaz: declara solo vistas, estilos y componentes que corren en el navegador, nunca controladores, API ni datos. `sensitivePaths` se suma a las zonas sensibles incluidas, que no se pueden quitar. Una ruta sin `repo` es del repositorio de la interfaz; para otro usa `{"repo": "nombre", "glob": "ruta"}`. Cambiar la configuración obliga a repetir `setup --validate` sin trabajos abiertos: no lo hagas por iniciativa propia.
 
 En ambos carriles, una suite no se repite si sus archivos son iguales a los de la base. Para eso su paso de `checks` necesita `cache: true`, `usesDatabase: false` e `inputs` explícitos, sin `outputs` y sin que otro paso dependa de él. `verify --force` la ejecuta de todos modos.
+
+## Mapa de documentación
+
+Dice qué documento se actualiza cuando cambia cada cosa. Se acuerda una vez; después el controlador lo aplica solo al cambio real de cada trabajo. Sin mapa todo funciona como siempre.
+
+**Setup se adapta a los documentos existentes: los lee, no los cambia.** No muevas, renombres, juntes, dividas ni reescribas ninguno, y respeta sus nombres, idioma y estructura. Si el usuario quiere reorganizarlos, es un trabajo aparte con su propia spec.
+
+1. Ejecuta `python3 harness/harness.py setup --docs`. No cambia nada: lista los documentos de cada repositorio, cuántas veces se actualizaron en los últimos 200 cambios fusionados y con qué archivos (`src/db/** (9 de 10)`: cambió en 9 de las 10 veces que cambiaron esos archivos).
+2. Según lo que haya:
+   - **Ya hay mapa:** muéstralo y propone solo diferencias, a partir de `notices` y `replay`.
+   - **El proyecto ya escribió sus reglas** (una tabla o sección en CLAUDE.md, AGENTS.md, CONTRIBUTING o el índice de `docs/`): impórtalas fila por fila y apunta de dónde salen en `importedFrom`. `notices` te da la `version` que falta; si ese texto cambia después, el controlador avisa.
+   - **Hay documentos sin reglas:** propone el mapa con lo que dice cada documento y con el historial, que orienta pero no decide.
+   - **No hay documentación** (ningún documento propio, o apenas un README): ofrece la base de [documentos.md](documentos.md), que incluye el `CLAUDE.md`, y créala solo si acepta. Si no la quiere, no crees archivos ni guardes `documentation`.
+
+   Decide por repositorio: uno puede tener sus documentos y otro ninguno. Un documento que falta en un proyecto que ya tiene otros se propone en la lista del paso 4, con el estilo de ese proyecto y no con el de la base.
+
+   **Con documentos, antes de proponer entiende cómo trabaja ese proyecto.** Lee el índice, el `CLAUDE.md` y los tres o cuatro documentos que más se actualizan, por secciones, y averigua: dónde está el estado actual y dónde el historial, si se corrige lo viejo o se acumula, cómo se nombran y enlazan los archivos y cómo se escribe. Guarda en `writing`, en pocas frases, las reglas que el proyecto dice y las que de verdad sigue; si se contradicen, pregunta cuál vale. En un `CLAUDE.md` existente no toques nada; si no dice dónde está cada documento, ofrece añadir solo esa tabla. Si el proyecto guarda sus instrucciones con otro nombre, como `CLAUDE.MD` o `AGENTS.md`, comprueba si Claude las recibe en esta sesión; si no, avisa y propón que `CLAUDE.md` las importe con `@`, sin moverlas.
+3. Escribe el borrador en `harness/config.json` y repite `setup --docs`: `replay` dice cuántas veces habría pedido cada documento y cuántas se actualizó de verdad. Acota o quita la regla que falle más de la mitad de las veces: pedir de más cuesta tiempo en todos los trabajos.
+4. Enséñalo en palabras sencillas («si cambia esto → se actualiza esto»), sin JSON, y espera su confirmación. Aparte, en una lista corta: áreas sin documento, documentos repetidos o que parecen viejos, y reglas escritas que el historial dice que no se cumplen. Decide el usuario; no lo arregles. Si no confirma el mapa, quita la sección. Sigue con `setup --validate`.
+
+```json
+"documentation": {
+  "rules": [
+    {"when": ["src/db/migrations/**"], "update": ["docs/datos.md#Tablas"], "why": "Cada migración cambia las tablas"},
+    {"when": ["*Controller.java"], "update": ["docs/api.md", {"repo": "frontend", "path": "docs/pantallas.md"}], "why": "Cambia lo que ofrece la API"},
+    {"repo": "frontend", "when": ["src/styles/**"], "update": ["DESIGN.md"], "why": "Cambia el diseño"},
+    {"update": ["docs/bitacora-*.md"], "why": "Se terminó un pendiente"}
+  ],
+  "writing": ["Español sencillo", "Breve", "Cada dato en un solo sitio"],
+  "ignore": ["scripts/**"],
+  "importedFrom": [{"path": "CONTRIBUTING.md#Qué documentar", "version": "3f2a9c1b77de"}]
+}
+```
+
+- `when`: rutas que piden el documento. Una carpeta incluye su contenido y `*` cruza carpetas. **Sin `when`**, la regla describe algo que no se ve en los archivos: el agente la juzga por su `why` y nadie tiene que justificarla. Úsala para bitácoras, pendientes e índices.
+- `update`: documentos, con `#sección` si solo toca una parte. `*` en el nombre es para los que llevan fecha: vale cualquiera y se propone el último. No incluyas textos que lee el programa, como prompts: son producto.
+- `repo` de la regla vale para sus rutas y documentos; `{"repo", "glob"}` o `{"repo", "path"}` cambia uno suelto. Por defecto, el repositorio principal.
+- `writing`: cómo se escribe. En un proyecto existente, lo que aprendiste de él; en uno nuevo, las de [documentos.md](documentos.md#cómo-escribir).
+- `ignore`: archivos que nunca necesitan documento. Tests, imágenes y lockfiles ya se saltan, salvo que una regla los nombre.
 
 ## Suites E2E opcionales
 

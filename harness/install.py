@@ -40,6 +40,7 @@ def conversation_settings(target):
                  'Edit(**/harness/request.py)', 'Write(**/harness/request.py)',
                  'Edit(**/harness/lane.py)', 'Write(**/harness/lane.py)',
                  'Edit(**/harness/backend_change.py)', 'Write(**/harness/backend_change.py)',
+                 'Edit(**/harness/doc_map.py)', 'Write(**/harness/doc_map.py)',
                  'Edit(**/state.json)', 'Write(**/state.json)',
                  'Edit(**/correction-consent.json)', 'Write(**/correction-consent.json)',
                  'Bash(*.harness/conversations*)', 'Edit(**/.harness/conversations/**)', 'Write(**/.harness/conversations/**)',

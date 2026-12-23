@@ -62,6 +62,7 @@ def inspect(h):
                   p.name in {'schema.prisma','alembic.ini','pytest.ini'} or 'migrations' in p.parts or 'migration' in p.parts):
                 result['testAndMigrationConfigs'].append({'repo':repo,'path':name})
     result['qaReferences']=qa_references(h)
+    if h.has_document_map():result['documentation']={'map':h.config()['documentation'],'notices':h.runtime_module('doc_map').notices(h,patterns=True)}
     result['cleanupPolicy']=h.publication_module().settings(h).get('repositories',{}) if h.config().get('publication',{}).get('enabled') else {}
     result['permissions']={'requestedMode':'manual','effectiveSubagentMode':'not_verified',
                            'note':'La política real se confirma en Claude; no se prueban permisos ejecutando comandos destructivos.'}

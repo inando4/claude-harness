@@ -151,15 +151,16 @@ def ensure_pr(h,s,name):
         qa=s.get('qa',{})
         criteria='\n'.join('- '+str(v.get('id','criterio'))+': '+str(v.get('status','')) for v in qa.get('criteria',[]))
         decisions=''.join('- '+v['id']+' (ciclo '+str(v['cycle'])+'): '+v['text']+'\n' for v in s.get('scopeDecisions',[]))
-        validation='Validación local aprobada por QA y revisión humana; documentación actualizada.'
+        validation='Validación local aprobada por QA y revisión humana; documentación '+('revisada' if s.get('documentation') else 'actualizada')+'.'
         lane=h.runtime_module('lane')
         if lane.fast(s):
             files=[v for row in s['publication']['repos'].values() for v in
                    h.run(['git','diff','--name-only','-z',row['base'],row['commit']],cwd=row['worktree']).split('\0')]
             validation=('Validación local aprobada por QA acotado '+('a la API cambiada, con llamadas reales al backend' if lane.form(s)=='api' else 'a las pantallas cambiadas, en escritorio y teléfono')+', y por revisión humana; '
                         +('documentación actualizada.' if any(h.documentation_path(v) or v.endswith('.md') for v in files) else 'sin cambios de documentación.'))
+        documents=h.runtime_module('doc_map').published(s,name) if s.get('documentation') else ''
         body.write_text('Implementa '+title+'.\n\n'+validation+'\n\n'+lane.published(h,s)+'\n\n'
-                        +'Pruebas: '+json.dumps(counts,ensure_ascii=False)+'.\n\n'+criteria+'\n'
+                        +'Pruebas: '+json.dumps(counts,ensure_ascii=False)+'.\n\n'+criteria+'\n'+documents
                         +('\nDecisiones de alcance del usuario durante el trabajo:\n'+decisions if decisions else ''))
         h.run(['gh','pr','create','--repo',repo,'--base',target['base'],'--head',item['branch'],
                '--title',title,'--body-file',str(body)],cwd=item['worktree'],timeout=60)

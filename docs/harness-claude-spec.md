@@ -42,12 +42,14 @@ Cada instalación tiene un controlador en un repositorio principal (normalmente 
 | [Pedido del chat](../harness/request.py) | Guardar las palabras exactas de `/harness fast` y crear con ellas la spec interna |
 | [Carril](../harness/lane.py) | Decidir con el cambio real si basta el carril rápido, subir al completo y validar el QA acotado |
 | [Cambio del backend](../harness/backend_change.py) | Leer un cambio pequeño del backend: operaciones delicadas y qué rompe de la API |
+| [Mapa de documentación](../harness/doc_map.py) | Decidir con el cambio real qué documentos tocan, comprobar que ninguno se olvida y ayudar a setup a proponer el mapa |
 | [Autorización de specs](../harness/spec_readiness.py) | Borrador por defecto, permiso por versión y comprobación antes de preparar recursos |
 | [Carpetas de specs](../harness/spec_layout.py) | Movimientos de archivos/carpetas, enlaces, colisiones y respaldo privado |
 | [Corrección del PR](../harness/correction.py) | Corregir un PR ya publicado: contenido exacto, confirmación, barreras y reanudación |
 | [Chrome de QA](../harness/browser_mcp.py) | Lanzar MCP aislado y fijado a la versión del proyecto solo para QA |
 | [Setup asistido](../.claude/skills/harness/setup.md) | Instrucciones de descubrimiento y configuración para Claude |
 | [Carril rápido](../.claude/skills/harness/fast.md) | Qué cambia para el coordinador en ese carril |
+| [Base de documentos](../.claude/skills/harness/documentos.md) | Qué documentos ofrece setup a un proyecto que no tiene ninguno |
 | [Soporte de setup](../harness/setup_project.py) | Inspección, validación, snapshot autorizado e inicio simplificado |
 | [Implementador](../.claude/agents/harness-implementer.md) | Implementación y correcciones |
 | [QA](../.claude/agents/harness-qa.md) | Revisión independiente, tests y navegador visible |
@@ -112,6 +114,7 @@ Referencia técnica para ajustes avanzados: las plantillas genéricas empiezan c
 | `previewService` | Servicio cuya URL recibes para revisión; por defecto el primero |
 | `env` | Variables comunes explícitas; nunca credenciales del origen |
 | `fastLane` | Opcional: ajusta o desactiva el [carril rápido](#cambios-pequeños-el-carril-rápido), que funciona sin esta sección |
+| `documentation` | Opcional: el [mapa de documentación](#mapa-de-documentación). Lo escribe setup y lo confirmas tú |
 
 Ejemplo mínimo para dos repositorios hermanos, configurado por `/harness setup` desde el backend:
 
@@ -228,7 +231,7 @@ Una spec normal también puede ir por el rápido si su cambio cumple; la spec vi
 |---|---|---|
 | QA | Otro agente, con Chrome visible, clon y previews reales, solo en lo tocado. Si cambió la interfaz: el caso pedido, uno vacío o de error, consola y red, en escritorio y teléfono. Si solo cambió el backend: llamadas reales a la API con el caso pedido, uno inválido o vacío y uno sin permiso, el registro del servidor y una pantalla que lo use, si existe | Exploración amplia y E2E repetibles |
 | Reporte | Versión vigente, todos los criterios con evidencia, y pruebas tomadas en esa revisión: capturas de escritorio y teléfono, o un archivo por llamada con la petición y la respuesta, sin contraseñas ni tokens. El controlador decide cuál corresponde. E2E e integración, solo si se ejecutan | Sin cambios |
-| Documentación | Solo si un documento existente describe lo que cambió | Siempre se revisa |
+| Documentación | Lo que pida el mapa; sin mapa, solo si un documento existente describe lo que cambió | Lo que pida el mapa y los archivos sin regla; sin mapa, siempre se revisa |
 | Esfuerzo de implementador y QA | `high` | `xhigh` |
 
 Worktrees, comprobaciones, tu revisión, la aprobación, el PR, el CI, tu merge, la limpieza y las correcciones son iguales en los dos.
@@ -284,7 +287,22 @@ Los trabajos antiguos sin vínculo conversacional conservan `approve <id> --vers
 
 Con el PR ya abierto, lo que marque el CI o un análisis externo se puede [corregir en el mismo PR](#corregir-en-el-mismo-pr) con otra frase, `CORREGIR <código>`.
 
-Solo entonces actúa el documentalista: actualiza lo afectado en `/docs`, specs canónicas en `/specs` y referencias de `CLAUDE.md`. Un documento nuevo exige una necesidad duradera sin ubicación adecuada. `finish` comprueba que el producto aprobado no cambió y valida enlaces locales de los documentos editados. Un enlace que sale del repositorio, por ejemplo a un repo hermano, se resuelve desde el checkout original y no desde el worktree del trabajo. Para trabajos nuevos con `publication.enabled`, `finish` crea el commit y un PR por repositorio con cambios, espera CI y la fusión manual de todos los PR, y entonces limpia el entorno local. La aprobación incluye este cierre y se explica al pedir la confirmación. No hay merge ni despliegue automático. Los trabajos anteriores sin inventario de publicación mantienen su cierre conservando el entorno.
+Solo entonces actúa el documentalista: actualiza lo que pide el [mapa](#mapa-de-documentación) o, sin mapa, lo afectado en `/docs` y las referencias de `CLAUDE.md`. Un documento nuevo exige una necesidad duradera sin ubicación adecuada. `finish` comprueba que el producto aprobado no cambió y valida enlaces locales de los documentos editados. Un enlace que sale del repositorio, por ejemplo a un repo hermano, se resuelve desde el checkout original y no desde el worktree del trabajo. Para trabajos nuevos con `publication.enabled`, `finish` crea el commit y un PR por repositorio con cambios, espera CI y la fusión manual de todos los PR, y entonces limpia el entorno local. La aprobación incluye este cierre y se explica al pedir la confirmación. No hay merge ni despliegue automático. Los trabajos anteriores sin inventario de publicación mantienen su cierre conservando el entorno.
+
+### Mapa de documentación
+
+Es la lista «si cambia esto, se actualiza este documento». `/harness setup` la propone una vez, tú la confirmas y queda en `harness/config.json`. En un proyecto existente setup **no toca tus documentos**: si ya tienes reglas escritas las importa y, si no, las propone leyendo los documentos y el historial de Git. Lo que falte, se repita o parezca viejo solo se te cuenta. De tus documentos aprende también cómo se escriben, y los trabajos siguen ese estilo. Un proyecto sin documentación puede crear [una base](../.claude/skills/harness/documentos.md), con su `CLAUDE.md`, si quieres. Sin mapa, todo sigue como antes.
+
+En cada trabajo:
+
+1. El controlador compara el cambio real con el mapa, sin modelo, y deja en `brief.documentation` los documentos que tocan, con los archivos que los piden, y los archivos de producto que ninguna regla cubre.
+2. Los documentos que el documentalista no puede editar, porque están fuera de `docs/`, `CLAUDE.md` y los README de la raíz, los actualiza el implementador. `verify` lo comprueba antes de gastar en pruebas y no consume ciclo.
+3. Después de tu aprobación, el documentalista abre solo esa lista. Si no hay nada pendiente ni archivos sin regla, no se le llama.
+4. `finish` no publica hasta que cada documento está actualizado o tiene un motivo: `finish <id> --unchanged "docs/api.md" "La respuesta no cambia"`. Un motivo siempre basta, así que una regla equivocada nunca deja atascada una entrega. El PR muestra la lista de su repositorio con los motivos: no pongas datos privados en ellos.
+
+Un motivo deja de valer si aparece otro archivo que pide el mismo documento. Un documento movido o borrado se avisa en `doctor`, setup y `brief`, y no bloquea. Si las reglas se importaron de un documento tuyo y ese texto cambia, también se avisa. Una carpeta sin regla que se repite en varios trabajos aparece en `suggestRules`; el mapa solo cambia si lo confirmas en setup, sin trabajos abiertos.
+
+`setup --docs` se puede ejecutar cuando quieras: solo lee y, si ya hay mapa, enseña cuánto habría acertado en los últimos cambios fusionados.
 
 ## 5. Qué comprueba el controlador
 
