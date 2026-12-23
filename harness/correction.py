@@ -199,7 +199,8 @@ def review(h,s,sid=None):
     if (s.get('correctionRequest') or {}).get('digest')!=value['digest']:
         void(h,s);s['correctionRequest']={'digest':value['digest'],'token':secrets.token_hex(4),'at':time.time()}
         h.save(s,'correction_review_requested')
-    return dict(shown,reply='CORREGIR '+s['correctionRequest']['token'])
+    token=s['correctionRequest']['token'];h.runtime_module('consent').shown(h,sid,'correction',s['id'],token)
+    return dict(shown,reply='sí',code='CORREGIR '+token)
 
 
 def accept(h,s):
@@ -210,6 +211,7 @@ def accept(h,s):
               consent.get('sessionId')==s['conversation']['sessionId'] and consent.get('token')==request['token'] and
               consent.get('digest')==request['digest'] and consent.get('at',0)>=request['at'],
               'Falta confirmación explícita del usuario en esta conversación para la corrección mostrada.')
+    h.runtime_module('consent').verify(h,consent['sessionId'],consent.get('proof'),'CORREGIR '+request['token'],[])
     value=prepare(h,s)
     if value['digest']!=request['digest']:
         void(h,s);h.save(s,'correction_confirmation_expired')

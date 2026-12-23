@@ -47,9 +47,9 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(current['sessionId'], conversation.OTHER)
         self.assertNotIn('reviewRequest', current); self.assertNotIn('userConsent', current)
         for sid in (conversation.SID, conversation.OTHER):
-            with self.assertRaises(h.Blocked): chat.prompt(self.ctx, self.fixture.event(old['reply'], sid))
+            with self.assertRaises(h.Blocked): chat.prompt(self.ctx, self.fixture.event(old['code'], sid))
         new = chat.request(self.ctx, current, conversation.OTHER)
-        self.assertNotEqual(new['reply'], old['reply'])
+        self.assertNotEqual(new['code'], old['code'])
         with self.assertRaises(h.Blocked): chat.accept_recovery(self.ctx, current, conversation.OTHER)
 
     def test_active_unknown_and_restarted_previous_session_block(self):

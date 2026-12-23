@@ -8,7 +8,7 @@ y a `Done` al cerrar; usa siempre la ruta que devuelve cada comando.
 
 Crear, completar o revisar esta spec no autoriza su implementación. Solo el usuario
 puede habilitar la versión revisada mediante `/harness ready <ruta-spec>` y la
-confirmación `LISTA PARA IMPLEMENTAR <código>` que devuelve el controlador.
+respuesta `lista` (o `lista y empieza`) a la revisión que muestra el controlador.
 El controlador cambia el estado; no marcarla lista manualmente. Esta autorización
 no inicia un trabajo ni sustituye la aprobación de la entrega después del QA.
 Antes de iniciar un trabajo, si se modifica una spec ya autorizada, devolverla a

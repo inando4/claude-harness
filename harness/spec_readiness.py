@@ -16,6 +16,7 @@ DRAFT = 'borrador'
 READY = 'lista para implementar'
 MAX_BYTES = 2 * 1024 * 1024
 STATUS = re.compile(r'(?im)^[ \t]*(?:\*\*)?Estado(?:\*\*)?[ \t]*:[ \t]*([^\r\n]*)')
+STARTS = 'lista y empieza'
 CONSENT = re.compile(r'LISTA PARA IMPLEMENTAR ([a-f0-9]{8})', re.I)
 
 
@@ -191,14 +192,22 @@ def request(h, value, sid):
                 'sessionId': sid, 'bodySha256': doc['bodySha256'], 'documentSha256': doc['sha256'],
                 'token': secrets.token_hex(4), 'at': time.time()}}
             h.atomic(record_path(h, doc['key']), saved)
+        h.runtime_module('consent').shown(h, sid, 'spec', doc['key'], saved['request']['token'])
         return {'spec': doc['relative'], 'status': DRAFT, 'version': doc['sha256'],
-                'reply': 'LISTA PARA IMPLEMENTAR ' + saved['request']['token'],
-                'scope': 'Habilitar únicamente esta versión de la spec; no inicia implementación ni aprueba la entrega final.'}
+                'reply': 'lista', 'replyAndStart': 'lista y empieza',
+                'code': 'LISTA PARA IMPLEMENTAR ' + saved['request']['token'],
+                'scope': 'Habilitar únicamente esta versión de la spec; no inicia implementación, salvo con «lista y empieza», ni aprueba la entrega final.'}
 
 
-def consent(h, event, match):
-    sid = session(h, event.get('session_id'))
-    token = match[1].lower()
+def waiting(h, sid, key, token):
+    """Whether this conversation can still confirm the request it saw."""
+    path = record_path(h, key)
+    saved = json.loads(path.read_text()) if path.is_file() else {}
+    req = saved.get('request', {})
+    return req.get('sessionId') == sid and req.get('token') == token and not saved.get('approval')
+
+
+def consent(h, sid, token, proof=None):
     candidates = []
     for path in (h.STORE / 'spec-readiness').glob('*/state.json'):
         saved = json.loads(path.read_text())
@@ -218,11 +227,20 @@ def consent(h, event, match):
                   and req.get('bodySha256') == doc['bodySha256'],
                   'La spec cambió desde la revisión; vuelve a mostrarla antes de pedir autorización.')
         saved['consent'] = {'source': 'UserPromptSubmit', 'sessionId': sid, 'token': token,
-                            'bodySha256': doc['bodySha256'], 'at': time.time()}
+                            'bodySha256': doc['bodySha256'], 'at': time.time(), 'proof': proof}
         h.atomic(record_path(h, doc['key']), saved)
     return ('El usuario autorizó marcar ' + value +
-            ' como lista para implementar. Ejecuta spec-accept con esa ruta y esta sesión. '
-            'No inicies un trabajo: esta confirmación solo habilita la spec.')
+            ' como lista para implementar. Ejecuta spec-accept con esa ruta y esta sesión. ' +
+            ('También pidió empezar: después ejecuta start con la ruta devuelta, en esta misma conversación.' if (proof or {}).get('word') == STARTS else
+             'No inicies un trabajo: esta confirmación solo habilita la spec.'))
+
+
+def settled(h, relative, sid):
+    """The receipt of this conversation, with the order to begin if the user gave it."""
+    result = inspect(h, relative)
+    if (result['approval'] or {}).get('start') and result['approval']['sessionId'] == sid:
+        result['next'] = 'El usuario pidió empezar ahora: ejecuta start ' + relative + ' con esta sesión.'
+    return result
 
 
 def accept(h, value, sid):
@@ -234,7 +252,7 @@ def accept(h, value, sid):
         saved = record(h, doc)
         if valid(doc, saved):
             h.require(saved['approval']['sessionId'] == sid, 'La autorización pertenece a otra sesión.')
-            return inspect(h, value)
+            return settled(h, doc['relative'], sid)
         req, consent = saved.get('request', {}), saved.get('consent', {})
         h.require(consent.get('source') == 'UserPromptSubmit'
                   and consent.get('sessionId') == req.get('sessionId') == sid
@@ -243,14 +261,17 @@ def accept(h, value, sid):
                   and consent.get('at', 0) >= req.get('at', float('inf')),
                   'Falta autorización explícita vigente del usuario para esta versión de la spec.')
         h.require(doc['sha256'] == req.get('documentSha256'), 'La spec cambió después de autorizarla; repite la revisión.')
+        proof = consent.get('proof')
+        h.runtime_module('consent').verify(h, sid, proof, 'LISTA PARA IMPLEMENTAR ' + req['token'], [(proof or {}).get('word') or 'lista'])
         def approve(approved):
             saved['spec'] = approved['relative']
             saved['approval'] = {'source': 'UserPromptSubmit', 'sessionId': sid, 'at': consent['at'],
                                  'bodySha256': approved['bodySha256'], 'documentSha256': approved['sha256'],
-                                 'reviewedSpec': doc['relative'], 'reviewedSha256': doc['sha256']}
+                                 'reviewedSpec': doc['relative'], 'reviewedSha256': doc['sha256'],
+                                 'start': (proof or {}).get('word') == STARTS}
             return saved
         approved = move(h, doc, 'Ready', READY, approve)
-    return inspect(h, approved['relative'])
+    return settled(h, approved['relative'], sid)
 
 
 def draft(h, value):

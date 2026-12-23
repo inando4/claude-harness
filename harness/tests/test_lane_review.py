@@ -282,7 +282,7 @@ class ReviewTextTests(unittest.TestCase):
                          'Archivos cambiados (2):\n- web/src/Lista.tsx\n- web/src/Lista.css\n'
                          'Comprobaciones que no se repitieron, porque sus archivos son iguales a los de la base: backend (aaaaaaaaaaaa).')
         self.assertEqual((value['lane']['name'],value['notRepeatedChecks']),('fast',[{'id':'backend','bases':{'main':'a'*40}}]))
-        self.assertRegex(value['reply'],r'^APROBAR [a-f0-9]{8}$')
+        self.assertRegex(value['code'],r'^APROBAR [a-f0-9]{8}$')
 
     def test_two_repositories_say_which_one_is_merged_first(self):
         cfg=dict(h.config(),services=[{'name':'api','command':['true'],'healthPath':'/'},{'name':'site','repo':'web','command':['true'],'healthPath':'/'}],previewService='site')

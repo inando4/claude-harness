@@ -45,6 +45,7 @@ Estado de la distribución pública: 23 de diciembre de 2026. Esta lista registr
    - Una corrección en un PR publicado no vuelve a aplicar el mapa.
    - El texto del PR se escribe al crearlo: si el trabajo vuelve a implementación, conserva la lista anterior.
    - El objetivo de unos cinco minutos por documentación está pendiente de medirse en trabajos reales.
+10. **Respuestas sin código.** Se comprueban con campos de la conversación que Claude Code no documenta. Si una versión nueva los cambia, o la respuesta llega por otra vía (una app remota, `claude -p`), el controlador la rechaza y pide la frase con código.
 
 ## Validación y evolución
 

@@ -41,7 +41,7 @@ class SpecReadinessTests(unittest.TestCase):
 
     def approve(self):
         req = self.request()
-        self.chat.prompt(self.ctx, self.event(req['reply']))
+        self.chat.prompt(self.ctx, self.event(req['code']))
         return self.mod.accept(self.ctx, 'specs/feature.md', SID)
 
     def args(self):
@@ -68,7 +68,7 @@ class SpecReadinessTests(unittest.TestCase):
         req = self.request()
         with self.assertRaises(h.Blocked): self.mod.accept(self.ctx, 'specs/feature.md', SID)
         with patch.object(h, 'prepare') as prepare, patch.object(h, 'launch') as launch:
-            self.chat.prompt(self.ctx, self.event(req['reply']))
+            self.chat.prompt(self.ctx, self.event(req['code']))
             self.assertIn('Estado: borrador', self.path.read_text())
             result = self.mod.accept(self.ctx, 'specs/feature.md', SID)
             prepare.assert_not_called(); launch.assert_not_called()
@@ -84,19 +84,19 @@ class SpecReadinessTests(unittest.TestCase):
 
     def test_questions_other_events_wrong_tokens_and_sessions_do_not_authorize(self):
         req = self.request()
-        for text in ('ok', 'sí', 'LISTA PARA IMPLEMENTAR', req['reply'] + ' pero cambia algo', 'Texto ' + req['reply']):
+        for text in ('ok', 'sí', 'LISTA PARA IMPLEMENTAR', req['code'] + ' pero cambia algo', 'Texto ' + req['code']):
             self.assertIsNone(self.chat.prompt(self.ctx, self.event(text)))
-        self.assertIsNone(self.chat.prompt(self.ctx, self.event(req['reply'], kind='PostToolUse')))
-        with self.assertRaises(h.Blocked): self.chat.prompt(self.ctx, self.event(req['reply'], sid=OTHER))
+        self.assertIsNone(self.chat.prompt(self.ctx, self.event(req['code'], kind='PostToolUse')))
+        with self.assertRaises(h.Blocked): self.chat.prompt(self.ctx, self.event(req['code'], sid=OTHER))
         with self.assertRaises(h.Blocked): self.chat.prompt(self.ctx, self.event('LISTA PARA IMPLEMENTAR 00000000'))
         with self.assertRaises(h.Blocked): self.mod.accept(self.ctx, 'specs/feature.md', SID)
 
     def test_edits_before_confirmation_and_after_consent_require_new_review(self):
         req = self.request()
         self.path.write_text(self.path.read_text() + 'AC-2: changed before confirmation.\n')
-        with self.assertRaisesRegex(h.Blocked, 'cambió'): self.chat.prompt(self.ctx, self.event(req['reply']))
-        new = self.request(); self.assertNotEqual(req['reply'], new['reply'])
-        self.chat.prompt(self.ctx, self.event(new['reply']))
+        with self.assertRaisesRegex(h.Blocked, 'cambió'): self.chat.prompt(self.ctx, self.event(req['code']))
+        new = self.request(); self.assertNotEqual(req['code'], new['code'])
+        self.chat.prompt(self.ctx, self.event(new['code']))
         self.path.write_text(self.path.read_text() + 'AC-3: changed after confirmation.\n')
         with self.assertRaises(h.Blocked): self.mod.accept(self.ctx, 'specs/feature.md', SID)
         self.assertIn('Estado: borrador', self.path.read_text())
@@ -109,32 +109,32 @@ class SpecReadinessTests(unittest.TestCase):
         req = self.request()
         self.assertIn('Estado: borrador', self.path.read_text())
         with self.assertRaises(h.Blocked): self.mod.accept(self.ctx, 'specs/feature.md', SID)
-        self.chat.prompt(self.ctx, self.event(req['reply']))
+        self.chat.prompt(self.ctx, self.event(req['code']))
         new = self.mod.accept(self.ctx, 'specs/feature.md', SID)
         self.assertNotEqual(old['version'], new['version'])
 
     def test_explicit_draft_revokes_previous_consent_and_never_reuses_it(self):
         req = self.request()
-        self.chat.prompt(self.ctx, self.event(req['reply']))
+        self.chat.prompt(self.ctx, self.event(req['code']))
         self.mod.accept(self.ctx, 'specs/feature.md', SID)
         self.mod.draft(self.ctx, 'specs/feature.md')
-        with self.assertRaises(h.Blocked): self.chat.prompt(self.ctx, self.event(req['reply']))
-        fresh = self.request(); self.assertNotEqual(req['reply'], fresh['reply'])
+        with self.assertRaises(h.Blocked): self.chat.prompt(self.ctx, self.event(req['code']))
+        fresh = self.request(); self.assertNotEqual(req['code'], fresh['code'])
         with self.assertRaises(h.Blocked): self.mod.accept(self.ctx, 'specs/feature.md', SID)
 
     def test_manual_return_to_draft_also_requires_fresh_confirmation(self):
         old = self.request()
-        self.chat.prompt(self.ctx, self.event(old['reply']))
+        self.chat.prompt(self.ctx, self.event(old['code']))
         self.mod.accept(self.ctx, 'specs/feature.md', SID)
         self.path.write_text(self.path.read_text().replace('Estado: lista para implementar', 'Estado: borrador'))
-        self.assertNotEqual(self.request()['reply'], old['reply'])
+        self.assertNotEqual(self.request()['code'], old['code'])
         with self.assertRaises(h.Blocked): self.mod.accept(self.ctx, 'specs/feature.md', SID)
 
     def test_requests_are_idempotent_but_new_session_invalidates_old_request(self):
         req = self.request(); self.assertEqual(req, self.request())
-        new = self.request(OTHER); self.assertNotEqual(req['reply'], new['reply'])
-        with self.assertRaises(h.Blocked): self.chat.prompt(self.ctx, self.event(req['reply']))
-        self.chat.prompt(self.ctx, self.event(new['reply'], sid=OTHER))
+        new = self.request(OTHER); self.assertNotEqual(req['code'], new['code'])
+        with self.assertRaises(h.Blocked): self.chat.prompt(self.ctx, self.event(req['code']))
+        self.chat.prompt(self.ctx, self.event(new['code'], sid=OTHER))
         self.assertTrue(self.mod.accept(self.ctx, 'specs/feature.md', OTHER)['authorized'])
 
     def test_active_job_prevents_changing_spec_readiness(self):
@@ -229,7 +229,7 @@ class SpecInstallationTests(unittest.TestCase):
         denied = subprocess.run(cli + ['spec-accept', str(spec), '--session-id', SID], text=True, capture_output=True)
         self.assertNotEqual(denied.returncode, 0)
         hook = subprocess.run(['python3', '-B', str(self.target / 'harness/conversation.py')],
-                              input=json.dumps({'hook_event_name': 'UserPromptSubmit', 'session_id': SID, 'prompt': req['reply']}),
+                              input=json.dumps({'hook_event_name': 'UserPromptSubmit', 'session_id': SID, 'prompt': req['code']}),
                               text=True, capture_output=True)
         self.assertEqual(hook.returncode, 0, hook.stderr)
         accepted = subprocess.run(cli + ['spec-accept', str(spec), '--session-id', SID], text=True, capture_output=True)

@@ -58,7 +58,7 @@ class CorrectionTests(unittest.TestCase):
     def say(self,text,sid=SID):return self.chat.prompt(self.ctx,{'hook_event_name':'UserPromptSubmit','session_id':sid,'prompt':text})
     def review(self):return self.mod.review(self.ctx,self.s,SID)
     def confirm(self):
-        shown=self.review();self.assertIn('accept-correction',self.say(shown['reply']));self.mod.accept(self.ctx,self.s);return shown
+        shown=self.review();self.assertIn('accept-correction',self.say(shown['code']));self.mod.accept(self.ctx,self.s);return shown
     def reload(self):self.s=self.fx.s=h.load(self.s['id'])
 
     def finish(self):
@@ -77,8 +77,8 @@ class CorrectionTests(unittest.TestCase):
             self.assertEqual((shown['origin'],row['pr'],row['fileCount']),('worktree','https://example.invalid/back',2))
             self.assertEqual(row['files'],['A new-test.txt (+1 -0)','M src/main/app.txt (+1 -1)'])
             self.assertIn('corrected backend',Path(row['diff']).read_text());self.assertEqual(Path(row['diff']).stat().st_mode&0o777,0o600)
-            self.assertRegex(shown['reply'],r'^CORREGIR [a-f0-9]{8}$')
-            self.say(shown['reply']);self.mod.accept(self.ctx,self.s)
+            self.assertRegex(shown['code'],r'^CORREGIR [a-f0-9]{8}$')
+            self.say(shown['code']);self.mod.accept(self.ctx,self.s)
             item=self.item();self.assertEqual(self.s['stage'],'awaiting_ci')
             self.assertEqual(self.remote(),item['commit']);self.assertEqual(self.fx.git(self.fx.back,'rev-parse','HEAD^'),self.published)
             self.assertEqual(self.fx.git(self.fx.back,'log','-1','--format=%s'),'fix: test-one')
@@ -143,35 +143,35 @@ class CorrectionTests(unittest.TestCase):
         self.finish()
 
     def test_nothing_advances_without_the_exact_phrase_of_this_conversation(self):
-        self.edit();shown=self.review();token=shown['reply'].split()[1]
-        for text in ('ok','sí, corrige',shown['reply']+' por favor','APROBAR '+token):
+        self.edit();shown=self.review();token=shown['code'].split()[1]
+        for text in ('ok','sí, corrige',shown['code']+' por favor','APROBAR '+token):
             try:self.say(text)
             except h.Blocked:pass
             with self.assertRaisesRegex(h.Blocked,'Falta confirmación explícita'):self.mod.accept(self.ctx,self.s)
         with self.assertRaises(h.Blocked):self.say('CORREGIR 00000000')
-        with self.assertRaisesRegex(h.Blocked,'pertenece a la sesión'):self.say(shown['reply'],OTHER)
+        with self.assertRaisesRegex(h.Blocked,'pertenece a la sesión'):self.say(shown['code'],OTHER)
         with self.assertRaisesRegex(h.Blocked,'pertenece a la sesión'):self.mod.review(self.ctx,self.s,OTHER)
         with self.assertRaisesRegex(h.Blocked,'session-id'):self.mod.review(self.ctx,self.s)
         self.assertFalse((h.jobdir(self.s['id'])/'correction-consent.json').exists());self.assertEqual(self.remote(),self.published)
 
     def test_the_hook_does_not_need_the_job_lock(self):
         self.edit();shown=self.review()
-        with h.lock('job-'+self.s['id']):self.say(shown['reply'])
+        with h.lock('job-'+self.s['id']):self.say(shown['code'])
         self.mod.accept(self.ctx,self.s);self.assertEqual(self.s['stage'],'awaiting_ci')
 
     def test_changed_content_expires_the_confirmation_and_consent_is_single_use(self):
-        self.edit();shown=self.review();self.assertEqual(self.review()['reply'],shown['reply'])
-        self.say(shown['reply']);self.edit('changed after showing it')
+        self.edit();shown=self.review();self.assertEqual(self.review()['code'],shown['code'])
+        self.say(shown['code']);self.edit('changed after showing it')
         with self.assertRaisesRegex(h.Blocked,'ya no vale'):self.mod.accept(self.ctx,self.s)
         self.assertEqual(self.remote(),self.published)
-        with self.assertRaises(h.Blocked):self.say(shown['reply'])
-        again=self.review();self.assertNotEqual(again['reply'],shown['reply'])
-        self.say(again['reply']);self.mod.accept(self.ctx,self.s);self.edit('third version')
+        with self.assertRaises(h.Blocked):self.say(shown['code'])
+        again=self.review();self.assertNotEqual(again['code'],shown['code'])
+        self.say(again['code']);self.mod.accept(self.ctx,self.s);self.edit('third version')
         with self.assertRaises(h.Blocked):self.mod.accept(self.ctx,self.s)
-        with self.assertRaises(h.Blocked):self.say(again['reply'])
+        with self.assertRaises(h.Blocked):self.say(again['code'])
 
     def test_a_commit_pushed_after_showing_the_pr_expires_the_confirmation(self):
-        self.push(('src/main/new.txt','added'));shown=self.review();self.say(shown['reply']);self.push(('src/main/new.txt','another version'))
+        self.push(('src/main/new.txt','added'));shown=self.review();self.say(shown['code']);self.push(('src/main/new.txt','another version'))
         with self.assertRaisesRegex(h.Blocked,'ya no vale'):self.mod.accept(self.ctx,self.s)
         self.assertEqual(self.item()['commit'],self.published)
 
@@ -252,31 +252,31 @@ class CorrectionTests(unittest.TestCase):
         self.reload();self.assertEqual(self.s['publication']['phase'],'publishing')
 
     def test_worktree_correction_resumes_after_each_lost_checkpoint(self):
-        self.edit();shown=self.review();self.say(shown['reply'])
+        self.edit();shown=self.review();self.say(shown['code'])
         self.interrupted('publication_commit_back');self.assertEqual(self.remote(),self.published)
         self.assertFalse(self.tick());head=self.fx.git(self.fx.back,'rev-parse','HEAD')
         self.assertEqual((self.remote(),self.fx.git(self.fx.back,'rev-parse','HEAD^')),(head,self.published))
-        self.edit('second correction');shown=self.review();self.say(shown['reply'])
+        self.edit('second correction');shown=self.review();self.say(shown['code'])
         self.interrupted('publication_pushed_back');pushed=self.remote();self.assertNotEqual(pushed,head)
         self.assertFalse(self.tick())
         self.assertEqual((self.item()['commit'],self.remote(),self.s['stage']),(pushed,pushed,'awaiting_merge'))
         self.assertEqual([v['status'] for v in self.s['corrections']],['published','published']);self.finish()
 
     def test_push_with_lost_checkpoint_and_pr_already_merged_finishes(self):
-        self.edit();shown=self.review();self.say(shown['reply']);self.interrupted('publication_pushed_back')
+        self.edit();shown=self.review();self.say(shown['code']);self.interrupted('publication_pushed_back')
         self.fake.merged_heads[str(self.fx.root)]=self.remote();self.states(front='open')
         self.fx.git(self.fx.root,'push','-q','origin','--delete','feat/test-one')
         self.assertFalse(self.tick());self.assertEqual(self.s['corrections'][0]['status'],'published')
         self.states();self.assertTrue(self.tick());self.assertEqual(self.s['stage'],'completed')
 
     def test_adoption_resumes_after_an_interruption(self):
-        head=self.push(('src/main/app.txt','fixed by a reviewer'),('src/main/new.txt','added'));shown=self.review();self.say(shown['reply'])
+        head=self.push(('src/main/app.txt','fixed by a reviewer'),('src/main/new.txt','added'));shown=self.review();self.say(shown['code'])
         self.interrupted('correction_adopted_back')
         with self.assertRaisesRegex(h.Blocked,'finalize'):self.review()
         self.assertFalse(self.tick());self.assertEqual((self.item()['commit'],self.s['corrections'][0]['status']),(head,'published'));self.finish()
 
     def test_edits_after_an_interrupted_publication_point_to_the_right_exit(self):
-        self.edit();shown=self.review();self.say(shown['reply']);self.interrupted('publication_commit_back');self.edit('changed again')
+        self.edit();shown=self.review();self.say(shown['code']);self.interrupted('publication_commit_back');self.edit('changed again')
         with self.assertRaisesRegex(h.Blocked,'Repite review-correction'):self.tick()
         self.confirm();h.feedback(self.s,'Something else');self.edit('approved version')
         self.s.update(approval={'version':'approved'},stage='documenting',qa={'criteria':[]});self.fx.refreeze();self.edit('late change')
@@ -285,18 +285,18 @@ class CorrectionTests(unittest.TestCase):
 
     def test_failed_commit_hook_keeps_the_edits_and_can_be_reviewed_again(self):
         hook=self.fx.root/'.git/hooks/pre-commit';hook.write_text('#!/bin/sh\nexit 1\n');hook.chmod(0o755)
-        self.edit();shown=self.review();self.say(shown['reply'])
+        self.edit();shown=self.review();self.say(shown['code'])
         with self.assertRaises(h.Blocked):self.mod.accept(self.ctx,self.s)
         self.assertEqual((self.s['stage'],self.s['blockedPhase']),('blocked','publishing'))
         self.assertIn('review-correction',h.diagnostic(self.s)['publication']['recovery'])
         with self.assertRaisesRegex(h.Blocked,'finalize'):h.finish(self.s)
         hook.write_text('#!/bin/sh\nprintf formatted > src/main/app.txt\ngit add src/main/app.txt\n')
-        self.edit('corrected again');shown=self.review();self.assertEqual(self.s['corrections'][0]['status'],'withdrawn');self.say(shown['reply'])
+        self.edit('corrected again');shown=self.review();self.assertEqual(self.s['corrections'][0]['status'],'withdrawn');self.say(shown['code'])
         with self.assertRaisesRegex(h.Blocked,'hook'):self.mod.accept(self.ctx,self.s)
         self.assertEqual(self.remote(),self.published)
         shown=self.review();self.assertIn('formatted',Path(shown['repositories']['back']['diff']).read_text())
         self.assertEqual(self.fx.git(self.fx.back,'rev-parse','HEAD'),self.published)
-        self.say(shown['reply']);self.mod.accept(self.ctx,self.s);self.assertEqual(self.fx.git(self.fx.back,'show','HEAD:src/main/app.txt'),'formatted')
+        self.say(shown['code']);self.mod.accept(self.ctx,self.s);self.assertEqual(self.fx.git(self.fx.back,'show','HEAD:src/main/app.txt'),'formatted')
         self.finish()
 
     def test_failed_ci_is_corrected_in_the_same_pr(self):
@@ -310,7 +310,7 @@ class CorrectionTests(unittest.TestCase):
         self.edit();self.confirm();self.assertEqual(self.remote(),self.item()['commit']);self.fake.ci_state='passed';self.finish()
 
     def test_merge_after_confirming_withdraws_the_correction_and_the_job_can_close(self):
-        self.edit();shown=self.review();self.say(shown['reply'])
+        self.edit();shown=self.review();self.say(shown['code'])
         commit=self.mod.accepts
         def merged_meanwhile(*args):
             self.fake.merged_heads[str(self.fx.root)]=self.published;self.states(front='open');return commit(*args)
@@ -350,7 +350,7 @@ class CorrectionTests(unittest.TestCase):
         with self.assertRaisesRegex(h.Blocked,'flujo normal'):self.review()
 
     def test_base_moving_after_confirming_is_solved_by_sync(self):
-        self.synchronized();self.edit();shown=self.review();self.say(shown['reply']);self.interrupted('publication_commit_back');self.advance()
+        self.synchronized();self.edit();shown=self.review();self.say(shown['code']);self.interrupted('publication_commit_back');self.advance()
         with self.assertRaises(h.InfrastructureBlocked):self.tick()
         self.assertEqual(self.sync.sync(self.ctx,self.s)['status'],'integrated')
         self.assertEqual((self.s['corrections'][0]['status'],(self.fx.back/'src/main/app.txt').read_text(),self.s['stage']),('withdrawn','corrected backend','implementing'))
@@ -361,13 +361,13 @@ class CorrectionTests(unittest.TestCase):
                 if origin=='worktree':self.edit(origin)
                 else:
                     self.s.update(approval={'version':'approved'},stage='documenting',qa={'criteria':[]});self.fx.refreeze();self.fx.publish();self.push(('src/main/app.txt',origin))
-                shown=self.review();self.say(shown['reply']);self.interrupted('publication_commit_back' if origin=='worktree' else 'correction_adopted_back')
+                shown=self.review();self.say(shown['code']);self.interrupted('publication_commit_back' if origin=='worktree' else 'correction_adopted_back')
                 h.feedback(self.s,'Something bigger')
                 self.assertEqual((self.s['stage'],(self.fx.back/'src/main/app.txt').read_text(),h.pending_correction(self.s)),('implementing',origin,None))
                 self.assertEqual((self.fx.git(self.fx.back,'rev-parse','HEAD'),self.s['corrections'][-1]['review']),(self.remote(),'full'))
 
     def test_recheck_takes_over_an_unfinished_correction(self):
-        self.edit();shown=self.review();self.say(shown['reply']);self.interrupted('publication_commit_back')
+        self.edit();shown=self.review();self.say(shown['code']);self.interrupted('publication_commit_back')
         with patch.object(h,'verify') as verify:h.recheck(self.s)
         verify.assert_called_once();self.assertIsNone(h.pending_correction(self.s))
         self.assertEqual((self.fx.git(self.fx.back,'rev-parse','HEAD'),(self.fx.back/'src/main/app.txt').read_text()),(self.published,'corrected backend'))
@@ -406,7 +406,7 @@ class CorrectionTests(unittest.TestCase):
 
     def test_a_sibling_merged_after_confirming_migrations_leaves_the_decision_to_the_user(self):
         self.synchronized();self.migrations();h.save(self.s,'fixture')
-        head=self.push(('migrations/V1.sql','select 1;'));shown=self.review();self.say(shown['reply'])
+        head=self.push(('migrations/V1.sql','select 1;'));shown=self.review();self.say(shown['code'])
         with patch.object(self.mod,'void',side_effect=KeyboardInterrupt),self.assertRaises(KeyboardInterrupt):self.mod.accept(self.ctx,self.s)
         self.states(back='open',front='merged');h.finalization_module().worker(self.ctx,self.s['id']);self.reload()
         self.assertEqual((self.s['stage'],self.s['blockedPhase'],self.item()['commit'],self.s['corrections'][0]['status']),('blocked','awaiting_ci',head,'published'))
@@ -434,16 +434,16 @@ class CorrectionTests(unittest.TestCase):
     def test_partly_delivered_correction_keeps_what_reached_its_pr(self):
         hook=self.fx.front/'.git/hooks/pre-push';hook.write_text('#!/bin/sh\nexit 1\n');hook.chmod(0o755)
         self.edit();(self.fx.web/'app.txt').write_text('rejected frontend');front=self.item('front')['commit'];shown=self.review()
-        self.assertEqual(set(shown['repositories']),{'back','front'});self.say(shown['reply'])
+        self.assertEqual(set(shown['repositories']),{'back','front'});self.say(shown['code'])
         with self.assertRaises(h.Blocked):self.mod.accept(self.ctx,self.s)
         head=self.remote();self.assertNotEqual(head,self.published);self.assertEqual(self.remote('front'),front)
         (self.fx.web/'app.txt').write_text('corrected frontend');shown=self.review();self.assertEqual(list(shown['repositories']),['front'])
         first=self.s['corrections'][0]['repos'];self.assertEqual((first['back']['to'],first['front']['to'],first['front']['withdrawn']),(head,None,True))
-        hook.unlink();self.say(shown['reply']);self.mod.accept(self.ctx,self.s)
+        hook.unlink();self.say(shown['code']);self.mod.accept(self.ctx,self.s)
         self.assertEqual((self.item()['commit'],self.fx.git(self.fx.web,'rev-parse','HEAD^')),(head,front));self.finish()
 
     def test_reviewing_again_a_delivered_correction_only_needs_finalize(self):
-        self.edit();shown=self.review();self.say(shown['reply'])
+        self.edit();shown=self.review();self.say(shown['code'])
         with patch.object(self.fake,'ensure_pr',side_effect=h.Blocked('GitHub unavailable')),self.assertRaises(h.Blocked):self.mod.accept(self.ctx,self.s)
         with self.assertRaisesRegex(h.Blocked,'No hay nada que corregir'):self.review()
         self.reload();self.assertIn('ya estaba en su PR',self.s['finalizationError']);self.assertEqual(self.s['corrections'][0]['status'],'published')
@@ -452,7 +452,7 @@ class CorrectionTests(unittest.TestCase):
     def test_edits_made_while_an_adoption_was_interrupted_are_never_overwritten(self):
         ignored=self.fx.back/'.gitignore';added=self.fx.back/'src/main/new.txt'
         head=self.push(('.gitignore','logs/\n'+self.fx.git(self.fx.root,'show','main:.gitignore')+'\n'),('src/main/new.txt','added'))
-        shown=self.review();self.say(shown['reply'])
+        shown=self.review();self.say(shown['code'])
         with patch.object(self.mod,'void',side_effect=KeyboardInterrupt),self.assertRaises(KeyboardInterrupt):self.mod.accept(self.ctx,self.s)
         self.reload();ignored.write_text('mine/\n'+ignored.read_text());added.write_text('mine')
         for path,restore in ((ignored,lambda:self.fx.git(self.fx.back,'checkout','HEAD','--','.gitignore')),(added,added.unlink)):
@@ -462,9 +462,9 @@ class CorrectionTests(unittest.TestCase):
         self.assertTrue(ignored.read_text().startswith('logs/'));self.assertIn('.harness-parent.json',ignored.read_text());self.finish()
 
     def test_unused_confirmation_dies_with_feedback(self):
-        self.edit();shown=self.review();self.say(shown['reply']);h.feedback(self.s,'Something bigger')
+        self.edit();shown=self.review();self.say(shown['code']);h.feedback(self.s,'Something bigger')
         self.assertNotIn('correctionRequest',self.s);self.assertFalse((h.jobdir(self.s['id'])/'correction-consent.json').exists())
-        with self.assertRaises(h.Blocked):self.say(shown['reply'])
+        with self.assertRaises(h.Blocked):self.say(shown['code'])
 
     def test_gate_explains_every_other_stage(self):
         for phase,stage,reason in (('publishing','blocked','finalize'),('cleaning','blocked','otro trabajo'),('completed','completed','otro trabajo'),('prepared','implementing','flujo normal')):
@@ -515,8 +515,8 @@ class CorrectionTests(unittest.TestCase):
             request=self.chat.recover_request(self.ctx,self.s,OTHER);self.say(request['reply'],OTHER);self.reload()
             self.chat.accept_recovery(self.ctx,self.s,OTHER)
         self.assertNotIn('correctionRequest',self.s)
-        with self.assertRaises(h.Blocked):self.say(shown['reply'],OTHER)
-        again=self.mod.review(self.ctx,self.s,OTHER);self.say(again['reply'],OTHER);self.mod.accept(self.ctx,self.s);self.assertEqual(self.s['stage'],'awaiting_ci')
+        with self.assertRaises(h.Blocked):self.say(shown['code'],OTHER)
+        again=self.mod.review(self.ctx,self.s,OTHER);self.say(again['code'],OTHER);self.mod.accept(self.ctx,self.s);self.assertEqual(self.s['stage'],'awaiting_ci')
 
     def test_command_line_reviews_accepts_and_restarts_the_closure(self):
         def run(*args):
@@ -525,7 +525,7 @@ class CorrectionTests(unittest.TestCase):
                 self.assertEqual(h.main(),0)
             return shown.getvalue(),start.call_count
         self.edit();text,started=run('review-correction','test-one','--session-id',SID);shown=json.loads(text);self.assertEqual(started,0)
-        self.say(shown['reply']);text,started=run('accept-correction','test-one')
+        self.say(shown['code']);text,started=run('accept-correction','test-one')
         result=json.loads(text.splitlines()[-1]);self.assertEqual((result['stage'],started),('awaiting_ci',1))
         self.assertEqual(result['publication']['corrections'][0]['repositories']['back']['files'],['M src/main/app.txt (+1 -1)'])
 

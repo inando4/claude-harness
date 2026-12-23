@@ -84,7 +84,7 @@ Path('.harness/reports/junit.xml').write_text('<testsuite tests="1" failures="0"
             readiness=h.runtime_module('spec_readiness');author_sid=str(h.uuid.uuid4())
             req=readiness.request(h.CoreContext(),'specs/feature.md',author_sid)
             h.runtime_module('conversation').prompt(h.CoreContext(),{
-                'hook_event_name':'UserPromptSubmit','session_id':author_sid,'prompt':req['reply']})
+                'hook_event_name':'UserPromptSubmit','session_id':author_sid,'prompt':req['code']})
             readiness.accept(h.CoreContext(),'specs/feature.md',author_sid)
             try:
                 for name in ('first','second'):

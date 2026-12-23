@@ -6,7 +6,7 @@ Flujo opcional por trabajo: [guía y configuración](../../docs/harness-claude-s
 
 ## Autorización de specs
 
-Toda spec nueva empieza con `Estado: borrador`, incluida la creada desde una plantilla. Completarla o revisarla no permite marcarla lista. Antes de iniciar un trabajo, solo el controlador puede cambiarla a `Estado: lista para implementar` tras la confirmación del usuario `LISTA PARA IMPLEMENTAR <código>`, capturada por el hook. Usa `/harness ready <ruta-spec>` para solicitar esa revisión; habilitar la spec no inicia su implementación. Antes de editar una spec autorizada que aún no tiene trabajo, ejecuta `python3 harness/harness.py spec-draft <ruta-spec>`. Cualquier edición posterior invalida la autorización anterior. No invoques el hook ni escribas recibos para simular consentimiento.
+Toda spec nueva empieza con `Estado: borrador`, incluida la creada desde una plantilla. Completarla o revisarla no permite marcarla lista. Antes de iniciar un trabajo, solo el controlador puede cambiarla a `Estado: lista para implementar` tras la confirmación del usuario, capturada por el hook: `lista`, `lista y empieza` o `LISTA PARA IMPLEMENTAR <código>`. Usa `/harness ready <ruta-spec>` para solicitar esa revisión; habilitar la spec no inicia su implementación, salvo con `lista y empieza`. Antes de editar una spec autorizada que aún no tiene trabajo, ejecuta `python3 harness/harness.py spec-draft <ruta-spec>`. Cualquier edición posterior invalida la autorización anterior. No invoques el hook ni escribas recibos para simular consentimiento.
 
 ## Carpetas de specs
 

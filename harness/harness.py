@@ -1370,16 +1370,37 @@ def feedback(s, message):
 
 def decision(s, text):
     """A scope decision typed by the user; it amends the spec for every later handoff and the PR."""
+    text = scope_text(s, text)
+    print(text)
+    human_confirmation(s, 'DECIDIR')
+    print(json.dumps(record_decision(s, text), ensure_ascii=False))
+
+
+def scope_text(s, text):
     require(s['stage'] in {'implementing', 'checking', 'ready_for_qa', 'qa', 'paused', 'blocked'} and not s.get('approval'),
             'Las decisiones de alcance se registran antes de la aprobación; después usa feedback.')
     text = ' '.join(text.split())
     require(0 < len(text) <= 2000, 'Escribe la decisión en un texto de hasta 2000 caracteres.')
-    print(text)
-    human_confirmation(s, 'DECIDIR')
+    return text
+
+
+def record_decision(s, text):
     decisions = s.setdefault('scopeDecisions', [])
     decisions.append({'id': f'D-{len(decisions)+1}', 'text': text, 'cycle': s['cycles'], 'at': time.time()})
     save(s, 'scope_decision_by_user')
-    print(json.dumps(decisions[-1], ensure_ascii=False))
+    return decisions[-1]
+
+
+def cycle_limit(s, cycles):
+    require(cycles > s.get('maxCycles', config()['maxCorrectionCycles']), 'El nuevo límite debe ser mayor.')
+    return cycles
+
+
+def record_limit(s, cycles):
+    s['maxCycles'] = cycles
+    if s['stage'] == 'paused': s['stage'] = 'implementing'
+    save(s, 'limit_extended_by_user')
+    return {'maxCycles': cycles}
 
 
 def human_confirmation(s, verb):
@@ -1622,10 +1643,11 @@ def main():
     p.add_argument('--schema')
     p.add_argument('--safe-snapshot', action='store_true')
     p.add_argument('--test-account', help='Identificador de cuenta sintética; nunca contraseña.')
-    for name in ('show', 'brief', 'review', 'accept-review', 'recover', 'accept-recovery', 'metrics', 'qa-template', 'qa-checkpoint', 'qa-check', 'verify', 'recheck', 'graph', 'qa-start', 'qa-result', 'approve', 'review-correction', 'accept-correction', 'approve-correction', 'finish', 'feedback', 'launch', 'cancel', 'stop', 'reset-db', 'cleanup', 'extend', 'decision', 'repair-flyway-network', 'finalize', 'resume-runtime', 'sync', 'lane'):
+    for name in ('show', 'brief', 'review', 'accept-review', 'recover', 'accept-recovery', 'metrics', 'qa-template', 'qa-checkpoint', 'qa-check', 'verify', 'recheck', 'graph', 'qa-start', 'qa-result', 'approve', 'review-correction', 'accept-correction', 'approve-correction', 'finish', 'feedback', 'launch', 'cancel', 'stop', 'reset-db', 'cleanup', 'extend', 'decision', 'accept-order', 'repair-flyway-network', 'finalize', 'resume-runtime', 'sync', 'lane'):
         p = sub.add_parser(name)
         p.add_argument('job')
         if name in {'review', 'recover', 'accept-recovery'}: p.add_argument('--session-id', required=True)
+        if name in {'decision', 'extend'}: p.add_argument('--session-id', help='Conversación del trabajo: muestra la solicitud para que el usuario la confirme en el chat. Sin ella, se confirma en la terminal.')
         if name == 'review-correction': p.add_argument('--session-id', help='Conversación del trabajo; en la terminal usa approve-correction.')
         if name == 'sync':p.add_argument('--after',help='Esperar una dependencia explícita del mismo proyecto antes de integrar.')
         if name == 'verify': p.add_argument('--force',action='store_true')
@@ -1715,7 +1737,10 @@ def main():
             if s['publication'].get('handoff'): finalization_module().start(CoreContext(), s)
             print(json.dumps({'job': s['id'], 'stage': s['stage'], 'publication': pull_requests(s)}, ensure_ascii=False))
         elif a.command == 'feedback': feedback(s, a.message)
-        elif a.command == 'decision': decision(s, a.text)
+        elif a.command == 'decision':
+            if a.session_id: print(json.dumps(runtime_module('order').ask(CoreContext(), s, a.session_id, 'decision', a.text), ensure_ascii=False))
+            else: decision(s, a.text)
+        elif a.command == 'accept-order': print(json.dumps(runtime_module('order').accept(CoreContext(), s), ensure_ascii=False))
         elif a.command == 'lane':
             runtime_module('lane').escalate(CoreContext(), s, a.target, a.motive)
             print(json.dumps({'job': s['id'], 'stage': s['stage'], 'lane': runtime_module('lane').brief(s)}, indent=2, ensure_ascii=False))
@@ -1724,11 +1749,9 @@ def main():
         elif a.command == 'sync':
             with job_environment(s):print(json.dumps(runtime_module('synchronization').sync(CoreContext(),s,a.after),ensure_ascii=False))
         elif a.command == 'extend':
-            require(a.cycles > s.get('maxCycles', config()['maxCorrectionCycles']), 'El nuevo límite debe ser mayor.')
-            human_confirmation(s, 'AMPLIAR')
-            s['maxCycles'] = a.cycles
-            if s['stage'] == 'paused': s['stage'] = 'implementing'
-            save(s, 'limit_extended_by_user')
+            if a.session_id: print(json.dumps(runtime_module('order').ask(CoreContext(), s, a.session_id, 'extend', a.cycles), ensure_ascii=False))
+            else:
+                cycle_limit(s, a.cycles); human_confirmation(s, 'AMPLIAR'); record_limit(s, a.cycles)
         elif a.command == 'cleanup':
             require(s['stage'] in DONE, 'Completa o cancela el trabajo antes de limpiar.')
             require_no_active_session(s)

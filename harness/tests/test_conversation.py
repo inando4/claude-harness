@@ -47,7 +47,7 @@ class ConversationTests(unittest.TestCase):
 
     def test_explicit_chat_approval_runs_same_validation_without_tty(self):
         req = self.request()
-        chat.prompt(self.ctx, self.event(req['reply']))
+        chat.prompt(self.ctx, self.event(req['code']))
         s = h.load(self.s['id'])
         self.assertEqual(s['stage'], 'awaiting_human_approval')
         with patch('sys.stdin.isatty', return_value=False): chat.accept(self.ctx, s)
@@ -56,46 +56,46 @@ class ConversationTests(unittest.TestCase):
 
     def test_ok_question_answer_and_tool_event_never_approve(self):
         req = self.request()
-        for text in ['ok', 'sí', 'APROBAR', req['reply']+' pero corrige algo', 'Texto '+req['reply']]:
+        for text in ['ok', 'sí', 'APROBAR', req['code']+' pero corrige algo', 'Texto '+req['code']]:
             self.assertIsNone(chat.prompt(self.ctx, self.event(text)))
-        chat.prompt(self.ctx, self.event(req['reply'], kind='PostToolUse'))
+        chat.prompt(self.ctx, self.event(req['code'], kind='PostToolUse'))
         with self.assertRaises(h.Blocked): chat.accept(self.ctx, h.load(self.s['id']))
 
     def test_other_session_and_wrong_token_rejected(self):
         req = self.request()
-        for event in [self.event(req['reply'], OTHER), self.event('APROBAR 00000000')]:
+        for event in [self.event(req['code'], OTHER), self.event('APROBAR 00000000')]:
             with self.assertRaises(h.Blocked): chat.prompt(self.ctx, event)
         self.assertNotIn('userConsent', h.load(self.s['id']))
 
     def test_request_is_idempotent_and_changed_version_invalidates_consent(self):
         req = self.request(); self.assertEqual(req, self.request())
-        chat.prompt(self.ctx, self.event(req['reply']))
+        chat.prompt(self.ctx, self.event(req['code']))
         s = h.load(self.s['id'])
         with patch.object(h, 'version', return_value='changed'):
             with self.assertRaises(h.Blocked): chat.accept(self.ctx, s)
         self.assertNotIn('approval', s)
         s['approvedCandidate'] = 'changed'
         with patch.object(h, 'version', return_value='changed'): new = chat.request(self.ctx, s)
-        self.assertNotEqual(req['reply'], new['reply'])
+        self.assertNotEqual(req['code'], new['code'])
         self.assertNotIn('userConsent', s)
 
     def test_invalid_preview_still_blocks_chat_approval(self):
-        req = self.request(); chat.prompt(self.ctx, self.event(req['reply']))
+        req = self.request(); chat.prompt(self.ctx, self.event(req['code']))
         s = h.load(self.s['id'])
         with patch.object(h, 'preview_valid', side_effect=h.Blocked('invalidated')):
             with self.assertRaises(h.Blocked): chat.accept(self.ctx, s)
         self.assertNotIn('approval', s)
 
     def test_feedback_clears_old_consent_even_if_version_is_unchanged(self):
-        req = self.request(); chat.prompt(self.ctx, self.event(req['reply']))
+        req = self.request(); chat.prompt(self.ctx, self.event(req['code']))
         s = h.load(self.s['id']); h.feedback(s, 'corregir')
         self.assertNotIn('userConsent', s); self.assertNotIn('reviewRequest', s)
-        with self.assertRaises(h.Blocked): chat.prompt(self.ctx, self.event(req['reply']))
+        with self.assertRaises(h.Blocked): chat.prompt(self.ctx, self.event(req['code']))
 
     def test_consumed_confirmation_cannot_be_replayed(self):
-        req = self.request(); chat.prompt(self.ctx, self.event(req['reply']))
+        req = self.request(); chat.prompt(self.ctx, self.event(req['code']))
         chat.accept(self.ctx, h.load(self.s['id']))
-        with self.assertRaises(h.Blocked): chat.prompt(self.ctx, self.event(req['reply']))
+        with self.assertRaises(h.Blocked): chat.prompt(self.ctx, self.event(req['code']))
 
     def test_hook_readiness_is_session_specific(self):
         with self.assertRaises(h.Blocked): chat.ready(self.ctx, SID)

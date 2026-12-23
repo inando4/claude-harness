@@ -75,6 +75,7 @@ def conversation_settings(target):
                  'Edit(**/harness/doc_map.py)', 'Write(**/harness/doc_map.py)',
                  'Edit(**/state.json)', 'Write(**/state.json)',
                  'Edit(**/correction-consent.json)', 'Write(**/correction-consent.json)',
+                 'Edit(**/order-consent.json)', 'Write(**/order-consent.json)', 'Edit(**/shown.json)', 'Write(**/shown.json)',
                  'Bash(*.harness/conversations*)', 'Edit(**/.harness/conversations/**)', 'Write(**/.harness/conversations/**)',
                  'Read(**/secrets.json)', 'Read(**/.env*)'):
         if rule not in deny: deny.append(rule)
