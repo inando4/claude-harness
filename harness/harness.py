@@ -1458,7 +1458,7 @@ def launch_native(s, background):
     cfg = {'mcpServers': {'playwright': {'command': 'python3', 'args': [str(ROOT/'harness/browser_mcp.py')]}}}
     atomic(d / 'mcp.json', cfg)
     # Hooks/global plugins are not inherited; the workflow lives in the worktree.
-    argv = ['claude', '--model', 'claude-opus-5', '--effort', 'xhigh',
+    argv = ['claude', '--model', 'claude-opus-5-6', '--effort', 'xhigh',
             '--setting-sources', 'project', '--strict-mcp-config',
             '--mcp-config', str(d / 'mcp.json'), '--permission-mode', 'manual',
             '--settings', str(ROOT / 'harness/claude-settings.json')]
@@ -1485,7 +1485,7 @@ def launch_native(s, background):
             env.pop(key)
     env['CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'] = '1'
     env['CLAUDE_CODE_EFFORT_LEVEL'] = 'xhigh'
-    env['CLAUDE_CODE_SUBAGENT_MODEL'] = 'claude-opus-5'
+    env['CLAUDE_CODE_SUBAGENT_MODEL'] = 'claude-opus-5-6'
     was_launched = s.get('launched', False)
     s['launched'] = True
     save(s, 'native_session_launch_requested')

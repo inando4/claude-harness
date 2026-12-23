@@ -348,10 +348,10 @@ class HarnessTests(unittest.TestCase):
             h.launch(self.s, True)
         argv = call.call_args.args[0]
         self.assertIn('--bg', argv)
-        self.assertEqual(argv[argv.index('--model') + 1], 'claude-opus-5')
+        self.assertEqual(argv[argv.index('--model') + 1], 'claude-opus-5-6')
         self.assertEqual(argv[argv.index('--effort') + 1], 'xhigh')
         self.assertEqual(call.call_args.kwargs['env']['CLAUDE_CODE_EFFORT_LEVEL'], 'xhigh')
-        self.assertEqual(call.call_args.kwargs['env']['CLAUDE_CODE_SUBAGENT_MODEL'], 'claude-opus-5')
+        self.assertEqual(call.call_args.kwargs['env']['CLAUDE_CODE_SUBAGENT_MODEL'], 'claude-opus-5-6')
         self.assertNotIn('--session-id', argv)
         self.assertNotIn('-p', argv)
         self.assertFalse(argv[-1].startswith('/'))

@@ -6,7 +6,7 @@ Modelo y esfuerzo: `/harness` y los agentes de implementación, QA y documentaci
 
 Elige el modelo en tu sesión antes de ejecutar `/harness specs/mi-feature.md`. No hace falta repetir setup. Abre una sesión nueva para cargar las definiciones actualizadas; los trabajos y agentes ya iniciados conservan su configuración. Herencia documentada por Claude Code para [skills](https://code.claude.com/docs/en/skills#frontmatter-reference) y [subagentes](https://code.claude.com/docs/en/sub-agents#choose-a-model). No se lanzó una llamada al modelo para validar este cambio.
 
-El lanzamiento independiente antiguo (`--launch`) sigue iniciando su propia sesión con `--model claude-opus-5 --effort xhigh`; no conoce el modelo seleccionado en otra conversación. Sus agentes heredan el de esa sesión. Esta excepción no afecta al flujo habitual `/harness <spec>`, que continúa en la conversación actual.
+El lanzamiento independiente antiguo (`--launch`) sigue iniciando su propia sesión con `--model claude-opus-5-6 --effort xhigh`; no conoce el modelo seleccionado en otra conversación. Sus agentes heredan el de esa sesión. Esta excepción no afecta al flujo habitual `/harness <spec>`, que continúa en la conversación actual.
 
 ## 1. Flujo
 
