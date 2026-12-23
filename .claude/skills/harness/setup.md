@@ -1,6 +1,6 @@
 # Configuración asistida del harness
 
-Objetivo: que el usuario no tenga que rellenar JSON ni averiguar comandos. Tú descubres, configuras y validas; pregunta solo decisiones que no puedas resolver con evidencia. Esta autorización permite editar `harness/config.json` y ajustes mínimos necesarios para emitir informes de pruebas y, solo si el usuario acepta, crear la base de documentos de un proyecto que no tiene ninguno; no permite extraer datos de producción ni aprobar funcionalidades.
+Objetivo: que el usuario no tenga que rellenar JSON ni averiguar comandos. Tú descubres, configuras y validas; pregunta solo decisiones que no puedas resolver con evidencia. Esta autorización permite editar `harness/config.json` y ajustes mínimos necesarios para emitir informes de pruebas y, solo si el usuario acepta, crear la base de documentos de un proyecto que no tiene o añadir a su `CLAUDE.md` la tabla de documentos; no permite extraer datos de producción ni aprobar funcionalidades.
 
 1. Confirma la raíz Git/controlador y que no exista `.harness-parent.json`. Ejecuta `python3 harness/harness.py setup`: es una inspección, no ejecuta scripts. Si hay trabajos abiertos, conserva la configuración: no cambies hashes manualmente. Para el fallo específico de Flyway Docker host con conexión rechazada, el operador dispone de `repair-flyway-network <id>` con comprobaciones y preflight; el agente no lo ejecuta por su cuenta. No sobrescribas un setup funcional para volver a una plantilla. Si está configurado, verifica sus supuestos antes de cambiar algo.
 2. Consulta Graphify para arquitectura y relaciones. Si falta o está desactualizado, `graphify . --code-only` y espera. Lee los manifests, lockfiles, scripts, configuración de tests/migraciones y documentación pertinente que indique la inspección. No leas `.env`, claves ni credenciales del origen. Elige el gestor indicado por el lockfile. Sigue las instrucciones del repositorio; no uses codebase-memory-mcp.
@@ -57,14 +57,18 @@ En ambos carriles, una suite no se repite si sus archivos son iguales a los de l
 
 Dice qué documento se actualiza cuando cambia cada cosa. Se acuerda una vez; después el controlador lo aplica solo al cambio real de cada trabajo. Sin mapa todo funciona como siempre.
 
-**Setup solo lee los documentos existentes.** No muevas, renombres, juntes, dividas ni reescribas ninguno, y respeta sus nombres, idioma y estructura. Si el usuario quiere reorganizarlos, es un trabajo aparte con su propia spec.
+**Setup se adapta a los documentos existentes: los lee, no los cambia.** No muevas, renombres, juntes, dividas ni reescribas ninguno, y respeta sus nombres, idioma y estructura. Si el usuario quiere reorganizarlos, es un trabajo aparte con su propia spec.
 
 1. Ejecuta `python3 harness/harness.py setup --docs`. No cambia nada: lista los documentos de cada repositorio, cuántas veces se actualizaron en los últimos 200 cambios fusionados y con qué archivos (`src/db/** (9 de 10)`: cambió en 9 de las 10 veces que cambiaron esos archivos).
 2. Según lo que haya:
    - **Ya hay mapa:** muéstralo y propone solo diferencias, a partir de `notices` y `replay`.
    - **El proyecto ya escribió sus reglas** (una tabla o sección en CLAUDE.md, AGENTS.md, CONTRIBUTING o el índice de `docs/`): impórtalas fila por fila y apunta de dónde salen en `importedFrom`. `notices` te da la `version` que falta; si ese texto cambia después, el controlador avisa.
    - **Hay documentos sin reglas:** propone el mapa con lo que dice cada documento y con el historial, que orienta pero no decide.
-   - **No hay documentación:** ofrece una base mínima, solo con lo que aplique: qué es y cómo se ejecuta, cómo funciona, datos si hay base, API si la hay y pantallas si hay interfaz. Créala solo si acepta: archivos cortos, sacados del código real y sin inventar. Recuérdale guardarla en Git antes del primer trabajo. Si no la quiere, no crees archivos ni guardes `documentation`.
+   - **No hay documentación** (ningún documento propio, o apenas un README): ofrece la base de [documentos.md](documentos.md), que incluye el `CLAUDE.md`, y créala solo si acepta. Si no la quiere, no crees archivos ni guardes `documentation`.
+
+   Decide por repositorio: uno puede tener sus documentos y otro ninguno. Un documento que falta en un proyecto que ya tiene otros se propone en la lista del paso 4, con el estilo de ese proyecto y no con el de la base.
+
+   **Con documentos, antes de proponer entiende cómo trabaja ese proyecto.** Lee el índice, el `CLAUDE.md` y los tres o cuatro documentos que más se actualizan, por secciones, y averigua: dónde está el estado actual y dónde el historial, si se corrige lo viejo o se acumula, cómo se nombran y enlazan los archivos y cómo se escribe. Guarda en `writing`, en pocas frases, las reglas que el proyecto dice y las que de verdad sigue; si se contradicen, pregunta cuál vale. En un `CLAUDE.md` existente no toques nada; si no dice dónde está cada documento, ofrece añadir solo esa tabla. Si el proyecto guarda sus instrucciones con otro nombre, como `CLAUDE.MD` o `AGENTS.md`, comprueba si Claude las recibe en esta sesión; si no, avisa y propón que `CLAUDE.md` las importe con `@`, sin moverlas.
 3. Escribe el borrador en `harness/config.json` y repite `setup --docs`: `replay` dice cuántas veces habría pedido cada documento y cuántas se actualizó de verdad. Acota o quita la regla que falle más de la mitad de las veces: pedir de más cuesta tiempo en todos los trabajos.
 4. Enséñalo en palabras sencillas («si cambia esto → se actualiza esto»), sin JSON, y espera su confirmación. Aparte, en una lista corta: áreas sin documento, documentos repetidos o que parecen viejos, y reglas escritas que el historial dice que no se cumplen. Decide el usuario; no lo arregles. Si no confirma el mapa, quita la sección. Sigue con `setup --validate`.
 
@@ -85,7 +89,7 @@ Dice qué documento se actualiza cuando cambia cada cosa. Se acuerda una vez; de
 - `when`: rutas que piden el documento. Una carpeta incluye su contenido y `*` cruza carpetas. **Sin `when`**, la regla describe algo que no se ve en los archivos: el agente la juzga por su `why` y nadie tiene que justificarla. Úsala para bitácoras, pendientes e índices.
 - `update`: documentos, con `#sección` si solo toca una parte. `*` en el nombre es para los que llevan fecha: vale cualquiera y se propone el último. No incluyas textos que lee el programa, como prompts: son producto.
 - `repo` de la regla vale para sus rutas y documentos; `{"repo", "glob"}` o `{"repo", "path"}` cambia uno suelto. Por defecto, el repositorio principal.
-- `writing`: cómo se escribe. En un proyecto existente, sus reglas; en uno nuevo, las del ejemplo en el idioma del proyecto.
+- `writing`: cómo se escribe. En un proyecto existente, lo que aprendiste de él; en uno nuevo, las de [documentos.md](documentos.md#cómo-escribir).
 - `ignore`: archivos que nunca necesitan documento. Tests, imágenes y lockfiles ya se saltan, salvo que una regla los nombre.
 
 ## Suites E2E opcionales

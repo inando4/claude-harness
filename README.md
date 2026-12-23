@@ -42,7 +42,7 @@ Abre **una sesión nueva de Claude Code en el proyecto destino** y escribe:
 
 Claude revisa el stack y configura comandos de tests, builds, servicios, informes y conexión local. Si usa PostgreSQL, necesitará la ruta de un backup autorizado y anonimizado, además de una cuenta sintética para QA. El harness no extrae datos de producción. La validación de setup no sustituye las pruebas y el QA de cada funcionalidad.
 
-Setup también te propone un **mapa de documentación**: «si cambia esto, se actualiza este documento». Parte de tus documentos y no los reorganiza ni los reescribe. Después, cada trabajo sabe qué documentos tocan y ninguno se queda sin revisar. Es opcional.
+Setup también te propone un **mapa de documentación**: «si cambia esto, se actualiza este documento». Si ya tienes documentos, aprende cómo los usas y se adapta, sin reorganizarlos ni reescribirlos; si no tienes, te ofrece una base con su `CLAUDE.md`. Después, cada trabajo sabe qué documentos tocan y ninguno se queda sin revisar. Es opcional.
 
 ## Implementar una spec
 

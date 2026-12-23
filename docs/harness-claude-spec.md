@@ -49,6 +49,7 @@ Cada instalación tiene un controlador en un repositorio principal (normalmente 
 | [Chrome de QA](../harness/browser_mcp.py) | Lanzar MCP aislado y fijado a la versión del proyecto solo para QA |
 | [Setup asistido](../.claude/skills/harness/setup.md) | Instrucciones de descubrimiento y configuración para Claude |
 | [Carril rápido](../.claude/skills/harness/fast.md) | Qué cambia para el coordinador en ese carril |
+| [Base de documentos](../.claude/skills/harness/documentos.md) | Qué documentos ofrece setup a un proyecto que no tiene ninguno |
 | [Soporte de setup](../harness/setup_project.py) | Inspección, validación, snapshot autorizado e inicio simplificado |
 | [Implementador](../.claude/agents/harness-implementer.md) | Implementación y correcciones |
 | [QA](../.claude/agents/harness-qa.md) | Revisión independiente, tests y navegador visible |
@@ -290,7 +291,7 @@ Solo entonces actúa el documentalista: actualiza lo que pide el [mapa](#mapa-de
 
 ### Mapa de documentación
 
-Es la lista «si cambia esto, se actualiza este documento». `/harness setup` la propone una vez, tú la confirmas y queda en `harness/config.json`. En un proyecto existente setup **no toca tus documentos**: si ya tienes reglas escritas las importa y, si no, las propone leyendo los documentos y el historial de Git. Lo que falte, se repita o parezca viejo solo se te cuenta. Un proyecto sin documentación puede crear una base mínima, si quieres. Sin mapa, todo sigue como antes.
+Es la lista «si cambia esto, se actualiza este documento». `/harness setup` la propone una vez, tú la confirmas y queda en `harness/config.json`. En un proyecto existente setup **no toca tus documentos**: si ya tienes reglas escritas las importa y, si no, las propone leyendo los documentos y el historial de Git. Lo que falte, se repita o parezca viejo solo se te cuenta. De tus documentos aprende también cómo se escriben, y los trabajos siguen ese estilo. Un proyecto sin documentación puede crear [una base](../.claude/skills/harness/documentos.md), con su `CLAUDE.md`, si quieres. Sin mapa, todo sigue como antes.
 
 En cada trabajo:
 
