@@ -11,7 +11,7 @@ import tempfile
 SHARED = ('.gitignore', 'CLAUDE.md', 'CLAUDE.MD', 'AGENTS.md')
 INTERNAL = ('harness/', '.harness/', '.worktrees/', '.claude/skills/harness/', 'graphify-out/')
 PRIVATE_KEY = re.compile(rb'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----')
-LOCAL = ('.harness-parent.json', 'docs/harness-claude-spec.md', 'docs/harness-publication-plan.md', 'docs/harness-optimization-plan.md')
+LOCAL = ('.harness-parent.json', '.claude/rules/harness.md', 'docs/harness-claude-spec.md', 'docs/harness-publication-plan.md', 'docs/harness-optimization-plan.md')
 
 
 def digest(value):
