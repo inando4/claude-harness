@@ -149,7 +149,7 @@ def ensure_pr(h,s,name):
         title=(' / '.join(titles) or s['id'])[:180]
         counts={k:v.get('tests') for k,v in s.get('tests',{}).items()}
         qa=s.get('qa',{})
-        criteria='\n'.join('- '+str(v.get('id','criterio'))+': '+str(v.get('status','')) for v in qa.get('criteria',[]))
+        criteria='\n'.join('- '+str(v.get('id','criterio'))+': '+str(v.get('status',''))+(' (comprobado en una revisión anterior de este trabajo; sus archivos no cambiaron)' if v.get('keptFrom') else '') for v in qa.get('criteria',[]))
         decisions=''.join('- '+v['id']+' (ciclo '+str(v['cycle'])+'): '+v['text']+'\n' for v in s.get('scopeDecisions',[]))
         validation='Validación local aprobada por QA y revisión humana; documentación '+('revisada' if s.get('documentation') else 'actualizada')+'.'
         lane=h.runtime_module('lane')

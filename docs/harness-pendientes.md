@@ -37,7 +37,13 @@ Estado de la distribución pública: 23 de diciembre de 2026. Esta lista registr
    - Un proyecto que sirve la interfaz desde la raíz de un único repositorio necesita declarar `fastLane.paths`.
    - Un servicio que arranca en frío y nunca llega a escuchar tarda hasta diez minutos en darse por fallido.
    - El tiempo ahorrado está pendiente de medirse en trabajos reales.
-9. **Mapa de documentación.** Relaciona archivos con documentos; no entiende el contenido. Límites conocidos:
+9. **Suites al final y QA acotado.** El controlador compara archivos; no entiende el código. Límites conocidos:
+   - Una regresión que solo detecta la suite completa aparece después del pase de QA y obliga a otra vuelta con QA. Un proyecto donde pase a menudo puede declarar `defer: false`.
+   - `covers` lo declara QA. Si olvida un archivo que nadie más declara, se revisa todo; si otro criterio sí lo declara, el criterio puede conservarse sin deber. Lo cubren los E2E del trabajo, la suite final, el CI y tu revisión.
+   - Un archivo nuevo de producto hace revisar todos los criterios, aunque sea ajeno a ellos.
+   - Si el clon se detiene entre el pase de QA y la suite final, por ejemplo al reiniciar el equipo, se repite QA.
+   - El tiempo ahorrado está pendiente de medirse en trabajos reales.
+10. **Mapa de documentación.** Relaciona archivos con documentos; no entiende el contenido. Límites conocidos:
    - Comprueba que un documento cambió o tiene un motivo, no que lo escrito sea correcto ni que el motivo sea bueno. Lo cubre tu revisión del PR.
    - Lo que no se ve en los archivos (se resolvió un pendiente, cambió una cifra del índice) queda a juicio del agente y puede olvidarse.
    - Un mapa recién propuesto suele cubrir solo una parte del código: mientras haya archivos sin regla, el documentalista se sigue llamando para mirarlos. Se reduce añadiendo reglas o `ignore`.
@@ -45,8 +51,8 @@ Estado de la distribución pública: 23 de diciembre de 2026. Esta lista registr
    - Una corrección en un PR publicado no vuelve a aplicar el mapa.
    - El texto del PR se escribe al crearlo: si el trabajo vuelve a implementación, conserva la lista anterior.
    - El objetivo de unos cinco minutos por documentación está pendiente de medirse en trabajos reales.
-10. **Respuestas sin código.** Se comprueban con campos de la conversación que Claude Code no documenta. Si una versión nueva los cambia, o la respuesta llega por otra vía (una app remota, `claude -p`), el controlador la rechaza y pide la frase con código.
-11. **Arreglo automático del PR.** Prefiere no actuar. Límites conocidos:
+11. **Respuestas sin código.** Se comprueban con campos de la conversación que Claude Code no documenta. Si una versión nueva los cambia, o la respuesta llega por otra vía (una app remota, `claude -p`), el controlador la rechaza y pide la frase con código.
+12. **Arreglo automático del PR.** Prefiere no actuar. Límites conocidos:
    - Reconoce la seguridad por las condiciones y los textos del análisis. Un aviso de seguridad descrito con otras palabras solo lo frenan las zonas sensibles y el criterio de la sesión.
    - Las comprobaciones corren las suites completas del repositorio, no solo las pruebas afectadas, y ocupan el trabajo mientras duran. Si el clon de la base está detenido, el arreglo no se entrega.
    - No añade pruebas: un análisis que pide más cobertura queda para el usuario.
