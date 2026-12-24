@@ -160,7 +160,7 @@ class FastLaneRunTests(unittest.TestCase):
         path.write_text(json.dumps(report));return path
 
     def approve(self,job,sid):
-        shown=json.loads(self.cli('review',job,'--session-id',sid));self.assertIn('El usuario confirmó',self.say(sid,shown['reply']))
+        shown=json.loads(self.cli('review',job,'--session-id',sid));self.assertIn('El usuario confirmó',self.say(sid,shown['code']))
         self.assertEqual(json.loads(self.cli('accept-review',job))['stage'],'documenting');return shown['summary']
 
     def wait(self,job,stage):

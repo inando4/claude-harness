@@ -1,4 +1,4 @@
-"""Detached, restartable publication/CI/cleanup worker. No agent/model invocation."""
+"""Detached, restartable publication/CI/cleanup worker. Only auto_fix.py may open a model session."""
 import argparse
 import importlib.util
 import json
@@ -247,8 +247,11 @@ def _tick(h,s):
             item['ci']=h.github_module().ci(h,item,pub['policy']['repositories'][name])
             pub['lastPollAt']=time.time();h.save(s,'ci_observed_'+name)
             if not merge_ready:note_optional_checks(h,s,name)
-            h.require(item['ci']['status']!='failed','CI falló: '+name+'. Se conserva el entorno. Con el PR abierto se corrige ahí mismo con review-correction; '
-                      'si basta con repetir el CI, relánzalo en GitHub y ejecuta finalize.')
+            if item['ci']['status']=='failed':
+                error=h.Blocked('CI falló: '+name+'. Se conserva el entorno. Con el PR abierto se corrige ahí mismo con review-correction; '
+                                'si basta con repetir el CI, relánzalo en GitHub y ejecuta finalize.')
+                error.red=not merge_ready
+                raise error
             pending |= item['ci']['status']!='passed'
         if pending:
             pub['phase']='awaiting_ci'
@@ -278,12 +281,14 @@ def revisions(s):
 
 
 def worker(h,job):
+    fixer=h.runtime_module('auto_fix')
     with h.lock('finalize-'+job,blocking=False):
         with h.lock('job-'+job):
             s=h.load(job)
             if s['stage'] not in {'publishing','awaiting_ci','awaiting_merge','cleaning','blocked'}:return
             s['publication']['worker']={'pid':os.getpid(),'start':h.process_identity(os.getpid())}
             h.save(s,'finalization_worker_started')
+            fixer.recover(h,s)
             published=revisions(s)
         deadline=time.monotonic()+h.config().get('publication',{}).get('timeoutSeconds',3600)
         while True:
@@ -291,6 +296,7 @@ def worker(h,job):
                 s=h.load(job)
                 if (s.get('publication',{}).get('phase')=='completed' or not s.get('publication',{}).get('handoff') or
                         s['stage'] not in {'publishing','awaiting_ci','awaiting_merge','cleaning','blocked'}):return
+                attempt=None
                 try:
                     if tick(h,s):return
                     # A correction confirmed meanwhile starts its own CI wait.
@@ -299,11 +305,17 @@ def worker(h,job):
                         deadline=time.monotonic()+h.config().get('publication',{}).get('timeoutSeconds',3600)
                     else:
                         h.require(time.monotonic()<deadline,'Tiempo de espera CI agotado; finalize permite retomarlo.')
+                    attempt=fixer.begin(h,s)
                 except Exception as error:
-                    if s.get('blockedPhase')!='upstream':s['blockedPhase']=s.get('publication',{}).get('phase','publication')
-                    s['stage']='blocked';s['finalizationError']=str(error)
-                    h.save(s,'finalization_blocked')
-                    return
+                    attempt=fixer.begin(h,s) if getattr(error,'red',False) else None
+                    if attempt is None:
+                        if s.get('blockedPhase')!='upstream':s['blockedPhase']=s.get('publication',{}).get('phase','publication')
+                        s['stage']='blocked';s['finalizationError']=str(error)
+                        h.save(s,'finalization_blocked')
+                        return
+            if attempt:
+                fixer.run(h,job,attempt)
+                deadline=time.monotonic()+h.config().get('publication',{}).get('timeoutSeconds',3600);continue
             time.sleep(h.config()['publication'].get('pollSeconds',30))
 
 

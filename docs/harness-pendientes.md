@@ -45,6 +45,14 @@ Estado de la distribución pública: 23 de diciembre de 2026. Esta lista registr
    - Una corrección en un PR publicado no vuelve a aplicar el mapa.
    - El texto del PR se escribe al crearlo: si el trabajo vuelve a implementación, conserva la lista anterior.
    - El objetivo de unos cinco minutos por documentación está pendiente de medirse en trabajos reales.
+10. **Respuestas sin código.** Se comprueban con campos de la conversación que Claude Code no documenta. Si una versión nueva los cambia, o la respuesta llega por otra vía (una app remota, `claude -p`), el controlador la rechaza y pide la frase con código.
+11. **Arreglo automático del PR.** Prefiere no actuar. Límites conocidos:
+   - Reconoce la seguridad por las condiciones y los textos del análisis. Un aviso de seguridad descrito con otras palabras solo lo frenan las zonas sensibles y el criterio de la sesión.
+   - Las comprobaciones corren las suites completas del repositorio, no solo las pruebas afectadas, y ocupan el trabajo mientras duran. Si el clon de la base está detenido, el arreglo no se entrega.
+   - No añade pruebas: un análisis que pide más cobertura queda para el usuario.
+   - No repite QA. Un arreglo pequeño que cambie un comportamiento sin romper pruebas depende del CI y de la revisión del PR.
+   - Usa un modelo fijo y necesita Claude Code 2.1.259 o posterior; con una versión anterior avisa y no actúa.
+   - Está pendiente de medirse en trabajos reales.
 
 ## Validación y evolución
 

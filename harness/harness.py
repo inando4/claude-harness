@@ -273,6 +273,10 @@ def pull_requests(s):
     if s['stage'] not in DONE and any(v['redOptionalChecks'] for v in result.values()):
         value['notice'] = ('Hay checks no obligatorios en rojo. No impiden fusionar: el usuario decide si se corrigen en el mismo PR '
                            '(review-correction) o si fusiona igual.')
+    fixes = runtime_module('auto_fix').brief(s)
+    if fixes: value['autoFix'] = fixes
+    told = runtime_module('auto_fix').notice(s) if s['stage'] not in DONE else None
+    if told: value['notice'] = told
     waiting = [name for name, row in result.items() if row['state'] != 'merged']
     order = runtime_module('lane').merge_note(CoreContext(), waiting, lambda name: f"{name} ({result[name]['url']})") if s['stage'] not in DONE else None
     if order: value['mergeOrder'] = order
@@ -295,7 +299,7 @@ def diagnostic(s):
         published=pull_requests(s)
         if published:
             for name,row in published['pullRequests'].items():value['publication']['repositories'][name]['redOptionalChecks']=row['redOptionalChecks']
-            value['publication'].update({k:published[k] for k in ('mergeOrder','corrections','notice','recovery') if published.get(k)})
+            value['publication'].update({k:published[k] for k in ('mergeOrder','corrections','autoFix','notice','recovery') if published.get(k)})
         worker=s['publication'].get('worker')
         alive=bool(worker and worker.get('start') and process_identity(worker['pid'])==worker['start'])
         value['publication']['workerStatus']='running' if alive else 'stopped' if worker else 'unknown'
@@ -1246,7 +1250,7 @@ def qa_result(s, path):
 
 
 @in_job_environment
-def approve(s, supplied_version, confirm=True):
+def approve(s, supplied_version, confirm=True, fixes=False):
     require(s['stage'] == 'awaiting_human_approval', 'No hay una entrega pendiente de aprobación.')
     runtime_module('synchronization').guard(CoreContext(),s)
     require(supplied_version == s.get('approvedCandidate') == version(s), 'La versión cambió; vuelve a comprobar y pasar QA.')
@@ -1256,9 +1260,13 @@ def approve(s, supplied_version, confirm=True):
         require(sys.stdin.isatty(), 'La aprobación se ejecuta por el usuario en una terminal interactiva.')
         print(runtime_module('lane').summary(CoreContext(), s))
         if s.get('publication'):
-            print('Después de documentación: publicar PR, esperar CI satisfactorio y que fusiones todos los PR, y después retirar previews, clon, worktrees y ramas locales del trabajo.')
+            print('Después de documentación: publicar PR, esperar CI satisfactorio y que fusiones todos los PR, y después retirar previews, clon, worktrees y ramas locales del trabajo.' + runtime_module('auto_fix').scope(CoreContext()))
+            fixes = runtime_module('auto_fix').enabled(CoreContext())
         require(input(f'Escribe APROBAR {s["id"]} para aprobar esta versión: ') == 'APROBAR ' + s['id'], 'No aprobado.')
     s['approval'] = {'version': supplied_version, 'at': time.time()}
+    # Only what the user read before approving; older approvals never gain it.
+    if fixes: s['approval']['autoFix'] = True
+    s.pop('autoFix', None)
     s['stage'] = 'documenting'
     if s.get('publication'):s['approvalEvidence']=publication_module().evidence(CoreContext(),s)
     save(s, 'human_approved')
@@ -1345,6 +1353,7 @@ def reopen_publication(s):
             require(state == 'merged' or pub['phase'] == 'publishing' or head == item['publishedCommit'],
                     'El PR de '+name+' tiene commits que este trabajo no incluye y su próxima publicación no podría subir. '
                     'Decide primero si se aceptan, con review-correction '+s['id']+'.')
+    runtime_module('auto_fix').recover(CoreContext(), s)
     close_corrections(s)
     pub.update(handoff=False, phase='prepared')
     for item in pub['repos'].values():
@@ -1370,16 +1379,37 @@ def feedback(s, message):
 
 def decision(s, text):
     """A scope decision typed by the user; it amends the spec for every later handoff and the PR."""
+    text = scope_text(s, text)
+    print(text)
+    human_confirmation(s, 'DECIDIR')
+    print(json.dumps(record_decision(s, text), ensure_ascii=False))
+
+
+def scope_text(s, text):
     require(s['stage'] in {'implementing', 'checking', 'ready_for_qa', 'qa', 'paused', 'blocked'} and not s.get('approval'),
             'Las decisiones de alcance se registran antes de la aprobación; después usa feedback.')
     text = ' '.join(text.split())
     require(0 < len(text) <= 2000, 'Escribe la decisión en un texto de hasta 2000 caracteres.')
-    print(text)
-    human_confirmation(s, 'DECIDIR')
+    return text
+
+
+def record_decision(s, text):
     decisions = s.setdefault('scopeDecisions', [])
     decisions.append({'id': f'D-{len(decisions)+1}', 'text': text, 'cycle': s['cycles'], 'at': time.time()})
     save(s, 'scope_decision_by_user')
-    print(json.dumps(decisions[-1], ensure_ascii=False))
+    return decisions[-1]
+
+
+def cycle_limit(s, cycles):
+    require(cycles > s.get('maxCycles', config()['maxCorrectionCycles']), 'El nuevo límite debe ser mayor.')
+    return cycles
+
+
+def record_limit(s, cycles):
+    s['maxCycles'] = cycles
+    if s['stage'] == 'paused': s['stage'] = 'implementing'
+    save(s, 'limit_extended_by_user')
+    return {'maxCycles': cycles}
 
 
 def human_confirmation(s, verb):
@@ -1622,10 +1652,11 @@ def main():
     p.add_argument('--schema')
     p.add_argument('--safe-snapshot', action='store_true')
     p.add_argument('--test-account', help='Identificador de cuenta sintética; nunca contraseña.')
-    for name in ('show', 'brief', 'review', 'accept-review', 'recover', 'accept-recovery', 'metrics', 'qa-template', 'qa-checkpoint', 'qa-check', 'verify', 'recheck', 'graph', 'qa-start', 'qa-result', 'approve', 'review-correction', 'accept-correction', 'approve-correction', 'finish', 'feedback', 'launch', 'cancel', 'stop', 'reset-db', 'cleanup', 'extend', 'decision', 'repair-flyway-network', 'finalize', 'resume-runtime', 'sync', 'lane'):
+    for name in ('show', 'brief', 'review', 'accept-review', 'recover', 'accept-recovery', 'metrics', 'qa-template', 'qa-checkpoint', 'qa-check', 'verify', 'recheck', 'graph', 'qa-start', 'qa-result', 'approve', 'review-correction', 'accept-correction', 'approve-correction', 'finish', 'feedback', 'launch', 'cancel', 'stop', 'reset-db', 'cleanup', 'extend', 'decision', 'accept-order', 'repair-flyway-network', 'finalize', 'resume-runtime', 'sync', 'lane'):
         p = sub.add_parser(name)
         p.add_argument('job')
         if name in {'review', 'recover', 'accept-recovery'}: p.add_argument('--session-id', required=True)
+        if name in {'decision', 'extend'}: p.add_argument('--session-id', help='Conversación del trabajo: muestra la solicitud para que el usuario la confirme en el chat. Sin ella, se confirma en la terminal.')
         if name == 'review-correction': p.add_argument('--session-id', help='Conversación del trabajo; en la terminal usa approve-correction.')
         if name == 'sync':p.add_argument('--after',help='Esperar una dependencia explícita del mismo proyecto antes de integrar.')
         if name == 'verify': p.add_argument('--force',action='store_true')
@@ -1683,6 +1714,8 @@ def main():
     patience = 60 if a.command in {'review-correction', 'accept-correction', 'approve-correction'} else 0
     with lock('job-' + jobdir(a.job).name, blocking=False, wait=patience):
         s = load(a.job)
+        # A closure that stopped while writing its own fix leaves the worktree as published first.
+        if s.get('autoFix'): runtime_module('auto_fix').recover(CoreContext(), s)
         if getattr(a, 'unchanged', None): runtime_module('doc_map').explain(CoreContext(), s, a.unchanged)
         if a.command == 'show': print(json.dumps(diagnostic(s), indent=2, ensure_ascii=False))
         elif a.command == 'brief': print(json.dumps(brief(s), indent=2, ensure_ascii=False))
@@ -1715,7 +1748,10 @@ def main():
             if s['publication'].get('handoff'): finalization_module().start(CoreContext(), s)
             print(json.dumps({'job': s['id'], 'stage': s['stage'], 'publication': pull_requests(s)}, ensure_ascii=False))
         elif a.command == 'feedback': feedback(s, a.message)
-        elif a.command == 'decision': decision(s, a.text)
+        elif a.command == 'decision':
+            if a.session_id: print(json.dumps(runtime_module('order').ask(CoreContext(), s, a.session_id, 'decision', a.text), ensure_ascii=False))
+            else: decision(s, a.text)
+        elif a.command == 'accept-order': print(json.dumps(runtime_module('order').accept(CoreContext(), s), ensure_ascii=False))
         elif a.command == 'lane':
             runtime_module('lane').escalate(CoreContext(), s, a.target, a.motive)
             print(json.dumps({'job': s['id'], 'stage': s['stage'], 'lane': runtime_module('lane').brief(s)}, indent=2, ensure_ascii=False))
@@ -1724,11 +1760,9 @@ def main():
         elif a.command == 'sync':
             with job_environment(s):print(json.dumps(runtime_module('synchronization').sync(CoreContext(),s,a.after),ensure_ascii=False))
         elif a.command == 'extend':
-            require(a.cycles > s.get('maxCycles', config()['maxCorrectionCycles']), 'El nuevo límite debe ser mayor.')
-            human_confirmation(s, 'AMPLIAR')
-            s['maxCycles'] = a.cycles
-            if s['stage'] == 'paused': s['stage'] = 'implementing'
-            save(s, 'limit_extended_by_user')
+            if a.session_id: print(json.dumps(runtime_module('order').ask(CoreContext(), s, a.session_id, 'extend', a.cycles), ensure_ascii=False))
+            else:
+                cycle_limit(s, a.cycles); human_confirmation(s, 'AMPLIAR'); record_limit(s, a.cycles)
         elif a.command == 'cleanup':
             require(s['stage'] in DONE, 'Completa o cancela el trabajo antes de limpiar.')
             require_no_active_session(s)

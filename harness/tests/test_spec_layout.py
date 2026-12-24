@@ -22,7 +22,7 @@ class SpecLayoutTests(unittest.TestCase):
 
     def approve(self, path):
         req = self.mod.request(self.ctx, path, readiness.SID)
-        self.fx.chat.prompt(self.ctx, self.fx.event(req['reply']))
+        self.fx.chat.prompt(self.ctx, self.fx.event(req['code']))
         return self.mod.accept(self.ctx, req['spec'], readiness.SID)
 
     def test_bundle_moves_with_assets_and_both_ends_of_links(self):

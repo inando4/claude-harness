@@ -12,7 +12,7 @@ El lanzamiento independiente antiguo (`--launch`) sigue iniciando su propia sesi
 
 **Spec en borrador → autorización para implementar → orden de inicio → worktrees + clon local → Graphify → implementación → comprobaciones → QA con Chrome visible → tu revisión en localhost → aprobación de la entrega → documentación → PR → CI → tu merge → limpieza.**
 
-Toda spec nueva parte de `Estado: borrador` en `specs/Draft/`, incluida la creada desde [la plantilla](../specs/plantilla-spec.md). Completarla, resolver sus dudas o aprobar una maqueta no la habilita. Con `/harness ready specs/Draft/mi-feature.md`, Claude presenta la versión y solicita una confirmación `LISTA PARA IMPLEMENTAR <código>`. El hook `UserPromptSubmit` registra únicamente esa respuesta explícita en la sesión que pidió la revisión; `spec-accept` comprueba su vigencia, escribe `Estado: lista para implementar` y mueve la spec a `specs/Ready/`. No crea un trabajo ni lanza agentes. Esta autorización es independiente de la aprobación posterior al QA.
+Toda spec nueva parte de `Estado: borrador` en `specs/Draft/`, incluida la creada desde [la plantilla](../specs/plantilla-spec.md). Completarla, resolver sus dudas o aprobar una maqueta no la habilita. Con `/harness ready specs/Draft/mi-feature.md`, Claude presenta la versión y te pide responder `lista`, o `lista y empieza` si además quieres que el trabajo arranque en esa conversación. El hook `UserPromptSubmit` registra únicamente esa [respuesta explícita](#responder-sin-códigos) en la sesión que pidió la revisión; `spec-accept` comprueba su vigencia, escribe `Estado: lista para implementar` y mueve la spec a `specs/Ready/`. No crea un trabajo ni lanza agentes, salvo que hayas escrito `lista y empieza`. Esta autorización es independiente de la aprobación posterior al QA.
 
 El recibo local de `.harness/spec-readiness/` vincula ruta, contenido y sesión de autorización. Se puede redactar y autorizar en una sesión y empezar a implementar en otra del mismo proyecto. `start` y `prepare` exigen el estado y el recibo vigentes; escribir la etiqueta o mover el archivo a Ready a mano no autoriza. Cualquier edición posterior, también de formato, invalida el recibo. Antes de modificar una spec autorizada que aún no tenga trabajo, usa `python3 harness/harness.py spec-draft <ruta>` para revocar la autorización y devolverla a `specs/Draft/`. `spec-status <ruta>` consulta su estado efectivo sin modificarla. Una spec sin campo Estado se considera borrador; las existentes no se autorizan automáticamente al actualizar.
 
@@ -39,6 +39,9 @@ Cada instalación tiene un controlador en un repositorio principal (normalmente 
 | [Adaptador SistemaJuridico](../harness/adapters/sistema_juridico.py) | Adaptador específico de referencia para Spring Boot, Maven y Flyway |
 | [skill /harness](../.claude/skills/harness/SKILL.md) | Entrada única: setup, inicio de specs y coordinación de roles |
 | [Conversación y consentimiento](../harness/conversation.py) | Vincular sesión, solicitar revisión y registrar la respuesta explícita del usuario |
+| [Respuestas del chat](../harness/consent.py) | Reconocer `lista`, `apruebo` y `sí`, y comprobar que las escribió el usuario tras ver la solicitud |
+| [Arreglo automático](../harness/auto_fix.py) | Corregir un check en rojo del PR con una sesión limitada, y rechazar lo que no sea pequeño y seguro |
+| [Alcance y ciclos](../harness/order.py) | Confirmar en el chat un cambio de alcance o más ciclos |
 | [Pedido del chat](../harness/request.py) | Guardar las palabras exactas de `/harness fast` y crear con ellas la spec interna |
 | [Carril](../harness/lane.py) | Decidir con el cambio real si basta el carril rápido, subir al completo y validar el QA acotado |
 | [Cambio del backend](../harness/backend_change.py) | Leer un cambio pequeño del backend: operaciones delicadas y qué rompe de la API |
@@ -278,15 +281,28 @@ Si durante el trabajo decides acotar o cambiar el alcance (por ejemplo, aceptar 
 python3 harness/harness.py decision consentimiento "AC-33: solo cuentan los valores de las listas cerradas; otras redacciones son limitación conocida"
 ```
 
-Confirma `DECIDIR <id>`. La decisión no consume ciclo ni cambia la spec autorizada: queda como enmienda numerada (`D-1`, `D-2`…) en `brief.scopeDecisions` y en el contexto de QA. QA anota en `limitations` lo que la decisión deja fuera y sigue reportando lo demás; el PR la lista. Se admite hasta la aprobación; después usa `feedback`. Una decisión transmitida solo en el prompt del coordinador no enmienda la spec.
+En una conversación basta con decírselo a Claude: te muestra el texto exacto que se registrará y respondes `sí`. En la terminal, confirma `DECIDIR <id>`. La decisión no consume ciclo ni cambia la spec autorizada: queda como enmienda numerada (`D-1`, `D-2`…) en `brief.scopeDecisions` y en el contexto de QA. QA anota en `limitations` lo que la decisión deja fuera y sigue reportando lo demás; el PR la lista. Se admite hasta la aprobación; después usa `feedback`. Una decisión transmitida solo en el prompt del coordinador no enmienda la spec.
 
-Cuando estés conforme, escribe **en el chat** la frase que te entrega Claude, por ejemplo `APROBAR a1b2c3d4`. Ese código identifica una solicitud con trabajo, sesión y versión exactos. Autoriza documentación, PR, espera de CI y limpieza después de que fusiones los PR; no autoriza merge automático. No es un comando de shell ni hace falta cambiar de terminal.
+Cuando estés conforme, escribe **en el chat** `apruebo`. Vale para la entrega que Claude te acaba de mostrar, con su trabajo, sesión y versión exactos. Autoriza documentación, PR, espera de CI y limpieza después de que fusiones los PR; no autoriza merge automático. No es un comando de shell ni hace falta cambiar de terminal.
 
-Internamente, `review <id> --session-id "${CLAUDE_SESSION_ID}"` prepara la solicitud; el hook registra únicamente esa frase exacta enviada por el usuario; `accept-review <id>` comprueba nuevamente versión y evidencias antes de documentar. Un “ok”, una respuesta de cuestionario o un permiso de herramienta no cuentan. Correcciones/recheck invalidan el consentimiento anterior. El agente no puede sustituir un hook ausente con aprobación propia. Es un control local como la confirmación por terminal, no una barrera contra procesos maliciosos con acceso de escritura al controlador.
+Internamente, `review <id> --session-id "${CLAUDE_SESSION_ID}"` prepara la solicitud; el hook registra únicamente esa respuesta enviada por el usuario; `accept-review <id>` comprueba nuevamente versión y evidencias antes de documentar. Un “ok”, una respuesta de cuestionario o un permiso de herramienta no cuentan. Correcciones/recheck invalidan el consentimiento anterior. El agente no puede sustituir un hook ausente con aprobación propia. Es un control local como la confirmación por terminal, no una barrera contra procesos maliciosos con acceso de escritura al controlador.
+
+### Responder sin códigos
+
+| Respondes | Qué confirma |
+|---|---|
+| `lista` | La spec mostrada queda autorizada; no empieza |
+| `lista y empieza` | Lo mismo y, además, el trabajo empieza en esa conversación |
+| `apruebo` | La entrega mostrada |
+| `sí` | Lo último mostrado: una corrección del PR, un cambio de alcance o más ciclos |
+
+La palabra debe ser todo el mensaje; no importan mayúsculas, tildes ni el punto final, y puede llevar una cortesía («ok, apruebo», «sí, gracias»). Cada respuesta queda atada a la versión exacta que viste: si algo cambia, caduca. `sí` solo vale justo después de la solicitud; si escribes otra cosa en medio, Claude tiene que mostrártela de nuevo. Con varias solicitudes pendientes no se registra ninguna.
+
+El hook también recibe mensajes de otras sesiones, tareas programadas y agentes. Por eso, antes de usar una respuesta, el controlador comprueba en la conversación que la escribiste tú y después de ver la solicitud. Si no puede comprobarlo (por ejemplo, la escribiste mientras Claude aún trabajaba), no la acepta y te da la frase con código, como `APROBAR a1b2c3d4`, que sigue funcionando siempre. `recover` conserva su código porque traspasa el trabajo a otra sesión.
 
 Los trabajos antiguos sin vínculo conversacional conservan `approve <id> --version <huella>` en terminal interactiva.
 
-Con el PR ya abierto, lo que marque el CI o un análisis externo se puede [corregir en el mismo PR](#corregir-en-el-mismo-pr) con otra frase, `CORREGIR <código>`.
+Con el PR ya abierto, lo que marque el CI o un análisis externo se puede [corregir en el mismo PR](#corregir-en-el-mismo-pr) con otra respuesta, `sí`.
 
 Solo entonces actúa el documentalista: actualiza lo que pide el [mapa](#mapa-de-documentación) o, sin mapa, lo afectado en `/docs` y las referencias de `CLAUDE.md`. Un documento nuevo exige una necesidad duradera sin ubicación adecuada. `finish` comprueba que el producto aprobado no cambió y valida enlaces locales de los documentos editados. Un enlace que sale del repositorio, por ejemplo a un repo hermano, se resuelve desde el checkout original y no desde el worktree del trabajo. Para trabajos nuevos con `publication.enabled`, `finish` crea el commit y un PR por repositorio con cambios, espera CI y la fusión manual de todos los PR, y entonces limpia el entorno local. La aprobación incluye este cierre y se explica al pedir la confirmación. No hay merge ni despliegue automático. Los trabajos anteriores sin inventario de publicación mantienen su cierre conservando el entorno.
 
@@ -320,7 +336,7 @@ Secuencia: `preparing → implementing → checking → ready_for_qa → qa → 
 
 ### Recuperar una conversación
 
-Si Claude continúa con otro ID, cierra primero la conversación anterior y sus agentes y escribe `/harness recover <id>` en la nueva sesión. El controlador comprueba que el trabajo no tenga otra conversación activa y entrega una frase `RECUPERAR <id> <código>`. Solo tu mensaje exacto autoriza transferirlo. Se conserva el trabajo, QA y sus evidencias; se invalidan las frases APROBAR o CORREGIR antiguas. Para aprobar, se emite otra revisión después de validar versión y preview. También se admite mientras se espera CI o tu merge, por ejemplo para corregir el PR desde otra conversación. Si no puede comprobarse el cierre de la sesión anterior, reanúdala con `claude --resume <id-sesión>`; no se reasocian trabajos por carpeta ni se editan hashes.
+Si Claude continúa con otro ID, cierra primero la conversación anterior y sus agentes y escribe `/harness recover <id>` en la nueva sesión. El controlador comprueba que el trabajo no tenga otra conversación activa y entrega una frase `RECUPERAR <id> <código>`. Solo tu mensaje exacto autoriza transferirlo. Se conserva el trabajo, QA y sus evidencias; se invalidan las solicitudes y respuestas anteriores. Para aprobar, se emite otra revisión después de validar versión y preview. También se admite mientras se espera CI o tu merge, por ejemplo para corregir el PR desde otra conversación. Si no puede comprobarse el cierre de la sesión anterior, reanúdala con `claude --resume <id-sesión>`; no se reasocian trabajos por carpeta ni se editan hashes.
 
 ### Verificación incremental y diagnóstico
 
@@ -374,11 +390,11 @@ La actualización se bloquea si hay cualquier trabajo abierto. Conserva `harness
 | Graphify falló | Resolver la causa y ejecutar `graph <id>` antes de seguir |
 | QA añadió tests o editaste código | `recheck <id>` y nuevo QA |
 | Migración falló o cambió tras aplicarse | Tú ejecutas `reset-db <id>`, confirmas `RESTAURAR <id>` y verificas desde el mismo snapshot |
-| Límite agotado | Tú decides si ejecutar `extend <id> --cycles 5`; confirmar `AMPLIAR <id>` |
+| Límite agotado | Tú decides si ampliarlo: Claude muestra el nuevo límite y respondes `sí`, o en la terminal `extend <id> --cycles 20` y `AMPLIAR <id>` |
 | El cambio merece más revisión que la del carril rápido | `lane <id> full "motivo"` y seguir con el QA completo |
-| QA no converge en un criterio | Tú registras el alcance con `decision <id> "texto"`; confirmar `DECIDIR <id>` |
-| CI fallido por el cambio, o un check no obligatorio en rojo que quieres arreglar | Con el PR abierto, corregir en el worktree y `review-correction <id>`; confirmar `CORREGIR <código>` |
-| Alguien subió commits al PR | `review-correction <id>` los muestra; confirmar `CORREGIR <código>` para aceptarlos |
+| QA no converge en un criterio | Tú fijas el alcance: Claude muestra el texto y respondes `sí`, o en la terminal `decision <id> "texto"` y `DECIDIR <id>` |
+| CI fallido por el cambio, o un check no obligatorio en rojo que quieres arreglar | Si el [arreglo automático](#arreglo-automático) no lo resolvió: con el PR abierto, corregir en el worktree y `review-correction <id>`; responder `sí` |
+| Alguien subió commits al PR | `review-correction <id>` los muestra; responder `sí` para aceptarlos |
 | CI fallido por algo ajeno al cambio | Relanzarlo en GitHub y ejecutar `finalize <id>` |
 | Interrupción durante preparación | Inspeccionar estado/logs; cancelar y limpiar recursos propios antes de preparar con un ID nuevo |
 | Trabajo abandonado | Detener primero su sesión desde `claude agents`, después `cancel <id>` |
@@ -388,11 +404,12 @@ La actualización se bloquea si hay cualquier trabajo abierto. Conserva `harness
 
 ### PR y limpieza sin repetir QA
 
-Configura una vez mediante `/harness setup`. El cierre usa Python y GitHub CLI, sin nuevos agentes: aprovecha aprobación, tests y evidencia existentes. Los hooks Git de validación se conservan; el hook Graphify compatible recibe `GRAPHIFY_SKIP_HOOK=1`. Si un hook modifica el contenido, se bloquea antes del push.
+Configura una vez mediante `/harness setup`. El cierre usa Python y GitHub CLI, y solo abre una sesión de Claude para el [arreglo automático](#arreglo-automático): aprovecha aprobación, tests y evidencia existentes. Los hooks Git de validación se conservan; el hook Graphify compatible recibe `GRAPHIFY_SKIP_HOOK=1`. Si un hook modifica el contenido, se bloquea antes del push.
 
 ```json
 "publication": {
   "enabled": true,
+  "autoFix": true,
   "pollSeconds": 30,
   "timeoutSeconds": 3600,
   "repositories": {
@@ -429,7 +446,7 @@ Solo con todos los PR fusionados y CI válidos se comprueba el respaldo remoto e
 
 ### Corregir en el mismo PR
 
-Un análisis externo, como SonarCloud, suele terminar después del workflow y queda fuera de `workflows` y `requiredChecks`. Mientras espera CI o tu merge, el controlador anota los checks no obligatorios en rojo con su nombre, detalle y enlace. Aparecen en `status`, `show` y `brief`, y se registran solo cuando cambian. No bloquean: tú decides si se corrigen o si fusionas igual.
+Un análisis externo, como SonarCloud, suele terminar después del workflow y queda fuera de `workflows` y `requiredChecks`. Mientras espera CI o tu merge, el controlador anota los checks no obligatorios en rojo con su nombre, detalle y enlace. Aparecen en `status`, `show` y `brief`, y se registran solo cuando cambian. No bloquean: tú decides si se corrigen o si fusionas igual. Antes, el harness intenta un [arreglo automático](#arreglo-automático).
 
 Con el PR abierto y el trabajo en `awaiting_ci`, `awaiting_merge` o bloqueado por esa espera (por ejemplo, CI fallido), se corrige sin abrir otro PR ni repetir `verify`, QA y aprobación. Hay dos orígenes, uno por vez:
 
@@ -438,11 +455,11 @@ Con el PR abierto y el trabajo en `awaiting_ci`, `awaiting_merge` o bloqueado po
 
 ```bash
 python3 harness/harness.py review-correction <id> --session-id <conversación>  # muestra el contenido exacto; no sube nada
-python3 harness/harness.py accept-correction <id>                              # después de tu frase CORREGIR <código>
+python3 harness/harness.py accept-correction <id>                              # después de tu sí
 python3 harness/harness.py approve-correction <id>                             # variante en tu terminal: confirma CORREGIR <id>
 ```
 
-En modo conversacional Claude ejecuta los dos primeros y tú solo escribes en el chat la frase que te muestra. Vale únicamente para los commits y el contenido mostrados: si algo cambia antes de aceptarla, caduca. El diff completo queda en `.harness/runs/<id>/artifacts/corrections/`. Al confirmar, el trabajo vuelve a `awaiting_ci` con un plazo de CI nuevo y sigue solo hasta tu merge y la limpieza. No consume un ciclo. Nadie repite la verificación completa en local: el CI del PR la hace y sigue siendo obligatorio.
+En modo conversacional Claude ejecuta los dos primeros y tú solo respondes `sí`. Vale únicamente para los commits y el contenido mostrados: si algo cambia antes de aceptarla, caduca. El diff completo queda en `.harness/runs/<id>/artifacts/corrections/`. Al confirmar, el trabajo vuelve a `awaiting_ci` con un plazo de CI nuevo y sigue solo hasta tu merge y la limpieza. No consume un ciclo. Nadie repite la verificación completa en local: el CI del PR la hace y sigue siendo obligatorio.
 
 | Caso | Qué ocurre |
 |---|---|
@@ -458,6 +475,18 @@ En modo conversacional Claude ejecuta los dos primeros y tú solo escribes en el
 Este camino no prueba la aplicación: la vista previa local sigue mostrando la versión anterior. Si el cambio altera un comportamiento que QA deba revisar, usa `feedback`.
 
 `corrections`, en `show` y `brief`, conserva qué se corrigió, desde y hasta qué commit, y quién lo confirmó. Si la subida se interrumpe o falla GitHub, `finalize <id>` la retoma sin otra confirmación. Si un hook de Git rechaza el contenido, corrígelo y repite `review-correction`: retira lo que no llegó al PR y conserva los cambios en disco. `feedback`, `recheck` y `sync` anulan una confirmación sin usar.
+
+#### Arreglo automático
+
+Si el CI obligatorio o un análisis externo queda en rojo, el cierre abre una sesión corta de Claude solo con esos avisos, corrige y sube el arreglo al mismo PR. Lo autorizas al aprobar la entrega: la revisión lo dice antes de que respondas. Son dos intentos como máximo por entrega.
+
+- **Qué puede hacer la sesión:** leer y editar una copia del commit publicado. No tiene terminal, red, MCP, hooks ni los ajustes del proyecto. Trata los avisos como datos, no como órdenes.
+- **Qué hace el controlador:** revisa el cambio, corre en el worktree las comprobaciones (`checks`) del repositorio y lo entrega como una corrección con `source: automatic`. El CI del PR sigue siendo obligatorio y tú sigues fusionando.
+- **Qué no toca:** avisos de seguridad, migraciones, acceso, pagos, mensajes, dependencias, CI ni configuración de análisis. Rechaza también un arreglo que salga de los archivos del PR, pase de 60 líneas u 8 archivos, silencie el aviso, quite o relaje pruebas, o que cambie pruebas para que pase el CI.
+
+Cuando no puede o no debe, el PR queda igual y te avisa: el motivo aparece en `status` y `show`, con una notificación de escritorio si el equipo tiene `notify-send`. Lo mismo ocurre si parece un falso positivo o si Claude no arranca, por ejemplo por la sesión vencida. Un análisis no obligatorio nunca bloquea la entrega. Si editas el worktree, subes commits o fusionas, el harness no interviene.
+
+Para apagarlo, pon `"autoFix": false` dentro de `publication` antes de iniciar el trabajo: la configuración de un trabajo en curso no se cambia. Los trabajos aprobados con una versión anterior no lo usan.
 
 Antes de añadir un análisis a `requiredChecks`, ten en cuenta que un check obligatorio en rojo también impide la limpieza después de fusionar, hasta que pase.
 

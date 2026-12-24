@@ -47,15 +47,15 @@ Setup también te propone un **mapa de documentación**: «si cambia esto, se ac
 ## Implementar una spec
 
 1. Crea `specs/Draft/mi-feature.md` desde `specs/plantilla-spec.md` y completa sus criterios. Empieza en **borrador**.
-2. Escribe `/harness ready specs/Draft/mi-feature.md`. Revisa el alcance y responde exactamente `LISTA PARA IMPLEMENTAR <código>` con el código que te muestre Claude. El controlador la mueve a `Ready`.
-3. Inicia el trabajo con `/harness specs/Ready/mi-feature.md`. Autorizar la spec no inicia su implementación.
-4. Revisa el resultado en la URL local que recibas después de tests y QA. Entrega feedback o la confirmación explícita que solicite el controlador.
+2. Escribe `/harness ready specs/Draft/mi-feature.md`. Revisa el alcance y responde `lista`, o `lista y empieza` para que el trabajo arranque ahí mismo. El controlador la mueve a `Ready`.
+3. Si respondiste solo `lista`, inicia el trabajo cuando quieras con `/harness specs/Ready/mi-feature.md`.
+4. Revisa el resultado en la URL local que recibas después de tests y QA. Entrega feedback o responde `apruebo`.
 
 La autorización corresponde a una versión concreta: editar el contenido invalida el permiso. Escribir a mano «lista para implementar» o mover el archivo a `Ready` no la autoriza. La aprobación de la spec y la aprobación de la entrega son independientes.
 
 Las carpetas representan el ciclo **`Draft` → `Ready` → `Done`**: borradores o pendientes de autorización, versiones autorizadas, y trabajos terminados. Para specs con adjuntos usa `specs/Draft/mi-feature/spec.md`; el controlador mueve la carpeta completa, conserva sus recursos y ajusta los enlaces Markdown. Antes de editar una spec autorizada sin trabajo abierto, usa `python3 harness/harness.py spec-draft specs/Ready/mi-feature.md`: vuelve a `Draft` y revoca el permiso.
 
-Usa una conversación por spec. El límite predeterminado es dos trabajos simultáneos y quince ciclos de corrección por trabajo. Los agentes heredan el modelo elegido en tu sesión. Con publicación habilitada, el controlador abre los PR y espera CI y **tu merge** antes de limpiar; no fusiona automáticamente. Si el CI falla o un análisis externo marca algo, se puede corregir en el mismo PR: Claude te muestra el contenido exacto y solo se sube cuando respondes `CORREGIR <código>`.
+Usa una conversación por spec. El límite predeterminado es dos trabajos simultáneos y quince ciclos de corrección por trabajo. Los agentes heredan el modelo elegido en tu sesión. Con publicación habilitada, el controlador abre los PR y espera CI y **tu merge** antes de limpiar; no fusiona automáticamente. Si el CI falla o un análisis externo marca algo, el harness intenta arreglarlo solo en el mismo PR si es algo pequeño y sin riesgo; lo autorizas al aprobar y se apaga con `publication.autoFix: false`. Lo demás se corrige ahí mismo contigo: Claude te muestra el contenido exacto y solo se sube cuando respondes `sí`.
 
 ## Cambios pequeños
 

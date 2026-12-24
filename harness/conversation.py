@@ -44,15 +44,17 @@ def request(h, s, sid=None):
         h.runtime_module('synchronization').guard(h,s)
     h.preview_valid(s)
     prior = s.get('reviewRequest', {})
-    if prior.get('version') != s['approvedCandidate']:
-        s['reviewRequest'] = {'version': s['approvedCandidate'], 'token': secrets.token_hex(4), 'at': time.time()}
+    fixer = h.runtime_module('auto_fix'); fixes = fixer.enabled(h)
+    if prior.get('version') != s['approvedCandidate'] or prior.get('autoFix', False) != fixes:
+        s['reviewRequest'] = {'version': s['approvedCandidate'], 'autoFix': fixes, 'token': secrets.token_hex(4), 'at': time.time()}
         s.pop('userConsent', None)
         h.save(s, 'chat_review_requested')
+    h.runtime_module('consent').shown(h, s['conversation']['sessionId'], 'delivery', s['id'], s['reviewRequest']['token'])
     return {'job': s['id'], 'version': s['approvedCandidate'], 'url': s.get('url'),
-            'reply': 'APROBAR ' + s['reviewRequest']['token'],
+            'reply': 'apruebo', 'code': 'APROBAR ' + s['reviewRequest']['token'],
             'lane': h.runtime_module('lane').brief(s), 'notRepeatedChecks': h.verification_module().not_repeated(s),
             'summary': h.runtime_module('lane').summary(h, s),
-            'scope': 'Documentación, PR, espera de CI y de tu merge, y limpieza posterior del trabajo; no fusiona los PR.'}
+            'scope': 'Documentación, PR, espera de CI y de tu merge, y limpieza posterior del trabajo; no fusiona los PR.' + fixer.scope(h)}
 
 
 def own_job(h, sid, field, token):
@@ -65,27 +67,27 @@ def own_job(h, sid, field, token):
                     'Esta conversación no tiene un trabajo del harness. Reanuda la sesión original o usa /harness recover <job-id>.')
 
 
-def correction_consent(h, event, text):
+def correction_consent(h, sid, token, proof=None):
     """Record the phrase for a correction of an open PR; accept-correction recomputes its content.
 
     The closure polls GitHub holding the job lock for longer than this hook may wait, so the
     consent is left beside the state instead of inside it.
     """
-    sid = session_id(h, event.get('session_id')); token = text.split()[1]
     s = own_job(h, sid, 'correctionRequest', token); request = s.get('correctionRequest', {})
     h.require(request.get('token') == token, 'Confirmación vencida o de otra corrección. Pide la revisión vigente.')
     h.atomic(h.jobdir(s['id'])/'correction-consent.json', {'token': token, 'digest': request['digest'], 'sessionId': sid,
-                                                           'source': 'UserPromptSubmit', 'at': time.time()})
+                                                           'source': 'UserPromptSubmit', 'at': time.time(), 'proof': proof})
     return 'El usuario confirmó la corrección del PR de ' + s['id'] + '. Ejecuta accept-correction; todavía no se ha subido nada.'
 
 
 def prompt(h, event):
     if event.get('hook_event_name') != 'UserPromptSubmit': return
     text = event.get('prompt', '').strip()
+    everything, last = turn(h, event)
     if text.upper().startswith('LISTA PARA IMPLEMENTAR'):
         module = h.runtime_module('spec_readiness')
         match = module.CONSENT.fullmatch(text)
-        return module.consent(h, event, match) if match else None
+        return module.consent(h, session_id(h, event.get('session_id')), match[1].lower()) if match else None
     if re.match(r'^/harness(?:\s|$)', text):
         sid = session_id(h, event.get('session_id'))
         h.atomic(h.STORE/'conversations'/sid/'hook.json', {'sessionId': sid, 'at': time.time(), **owner(h)})
@@ -93,18 +95,30 @@ def prompt(h, event):
     if re.fullmatch(r'RECUPERAR [a-z0-9-]+ [a-f0-9]{8}', text):
         return recovery_consent(h, event, text)
     if re.fullmatch(r'CORREGIR [a-f0-9]{8}', text):
-        return correction_consent(h, event, text)
-    if not re.fullmatch(r'APROBAR [a-f0-9]{8}', text): return
-    sid = session_id(h, event.get('session_id'))
-    s = own_job(h, sid, 'reviewRequest', text.split()[1])
+        return correction_consent(h, session_id(h, event.get('session_id')), text.split()[1])
+    if re.fullmatch(r'CONFIRMAR [a-f0-9]{8}', text):
+        return h.runtime_module('order').consent(h, session_id(h, event.get('session_id')), text.split()[1])
+    if re.fullmatch(r'APROBAR [a-f0-9]{8}', text):
+        return delivery_consent(h, session_id(h, event.get('session_id')), text.split()[1])
+    return h.runtime_module('consent').answer(h, event, text, event.get('session_id'), everything, last)
+
+
+def turn(h, event):
+    """Requests of this conversation and the ones shown just before this message; unknown sessions have none."""
+    try: return h.runtime_module('consent').advance(h, session_id(h, event.get('session_id')))
+    except (h.Blocked, OSError, ValueError, KeyError, TypeError): return [], []
+
+
+def delivery_consent(h, sid, token, proof=None):
+    s = own_job(h, sid, 'reviewRequest', token)
     with h.lock('job-' + s['id']):
         s = h.load(s['id'])
         h.require(s.get('conversation', {}).get('sessionId') == sid, mismatch(s))
         req = s.get('reviewRequest', {})
-        h.require(s['stage'] == 'awaiting_human_approval' and req.get('token') == text.split()[1]
+        h.require(s['stage'] == 'awaiting_human_approval' and req.get('token') == token
                   and req.get('version') == s.get('approvedCandidate'), 'Confirmación vencida o de otra entrega. Pide la revisión vigente.')
         s['userConsent'] = {'version': req['version'], 'token': req['token'], 'sessionId': sid,
-                            'source': 'UserPromptSubmit', 'at': time.time()}
+                            'source': 'UserPromptSubmit', 'at': time.time(), 'proof': proof}
         h.save(s, 'chat_user_consent_received')
     return 'El usuario confirmó la entrega de ' + s['id'] + '. Ejecuta accept-review y continúa solo si devuelve documenting.'
 
@@ -115,7 +129,10 @@ def accept(h, s):
               and c.get('sessionId') == s['conversation']['sessionId']
               and c.get('token') == req.get('token') and c.get('version') == req.get('version')
               and c.get('at', 0) >= req.get('at', float('inf')), 'Falta confirmación explícita del usuario en esta conversación.')
-    h.approve(s, c['version'], confirm=False)
+    read = h.runtime_module('consent').verify(h, c['sessionId'], c.get('proof'), 'APROBAR ' + req['token'], ['apruebo'])
+    # Automatic fixes need more than the word: the user must have been told about them.
+    fixes = req.get('autoFix', False) and (read is None or h.runtime_module('auto_fix').told(h, read))
+    h.approve(s, c['version'], confirm=False, fixes=fixes)
 
 
 
@@ -178,7 +195,7 @@ def recover_request(h, s, sid):
         h.save(s, 'conversation_recovery_requested')
     return {'job':s['id'], 'from':old, 'to':sid,
             'reply':f"RECUPERAR {s['id']} {req['token']}",
-            'scope':'Transferir esta conversación; anula las frases APROBAR o CORREGIR anteriores, sin aprobar ni repetir QA.'}
+            'scope':'Transferir esta conversación; anula las solicitudes y confirmaciones anteriores, sin aprobar ni repetir QA.'}
 
 
 def recovery_consent(h, event, text):
@@ -211,6 +228,7 @@ def accept_recovery(h, s, sid):
     s.setdefault('conversationHistory', []).append({'from':req['from'], 'to':sid, 'at':time.time(),
                                                     'source':consent['source']})
     s['conversation']['sessionId'] = sid; s['sessionId'] = sid
+    h.runtime_module('order').void(h, s)
     for field in ('reviewRequest', 'userConsent', 'correctionRequest', 'recoveryRequest', 'recoveryConsent'):
         s.pop(field, None)
     h.save(s, 'conversation_recovered')

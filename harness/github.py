@@ -241,3 +241,47 @@ def optional_checks(h,item,policy):
     for v in pages(h,base+'statuses',None):
         observe(v['context'],v.get('updated_at') or '',v.get('state') in {'failure','error'},v.get('description'),v.get('target_url'),None)
     return [row for name,(_,red,row) in sorted(latest.items()) if red and name not in required]
+
+
+def notices(h,item,kind,rows):
+    """What each red check says, as untrusted data for the session that tries to fix it."""
+    repo=item['github']['repository'];result=[]
+    def notes(identifier):
+        found=[]
+        for v in pages(h,f'repos/{repo}/check-runs/{identifier}/annotations',None)[:30]:
+            found.append({'path':str(v.get('path') or '')[:300],'line':v.get('start_line'),'title':str(v.get('title') or '')[:500],'message':str(v.get('message') or '').strip()[:500]})
+        return found
+    def analysis(name,identifier):
+        run=api(h,f'repos/{repo}/check-runs/{identifier}');summary=str((run.get('output') or {}).get('summary') or '')
+        # Sonar marks each condition that fails; without that mark the whole summary counts.
+        marked=[v for v in summary.splitlines() if 'failed.svg' in v] or summary.splitlines()
+        conditions=[text for v in marked if (text:=re.sub(r'!?\[([^\]]*)\]\([^)]*\)',r'\1',v).strip())][:20]
+        return {'name':name,'source':(run.get('app') or {}).get('slug'),'conditions':[v[:300] for v in conditions],'notes':notes(identifier)}
+    for row in rows:
+        name=row.get('name') or row.get('workflow') or row.get('check')
+        if row.get('runId'):
+            run=api(h,f'repos/{repo}/actions/runs/{row["runId"]}');failed=[]
+            if run.get('conclusion')=='failure':
+                failed=[v for v in pages(h,f'repos/{repo}/actions/runs/{row["runId"]}/jobs?filter=latest','jobs') if v.get('conclusion')=='failure']
+            if not failed:result.append({'name':name,'conditions':[],'notes':[],'unreadable':'no falló por el código, sino al ejecutarse ('+str(run.get('conclusion'))+').'})
+            for job in failed[:3]:
+                steps=[v['name'] for v in job.get('steps',[]) if v.get('conclusion')=='failure']
+                result.append({'name':(name+' / '+job['name'])[:200],'conditions':[v[:200] for v in steps],'notes':notes(job['id']),
+                               'log':relevant(h.run(['gh','api','--method','GET',f'repos/{repo}/actions/jobs/{job["id"]}/logs'],timeout=60))})
+            continue
+        identifier=row.get('id')
+        if not identifier and kind=='ci':
+            runs=[v for v in pages(h,f'repos/{repo}/commits/{item["commit"]}/check-runs','check_runs') if v['name']==name and v.get('conclusion')=='failure']
+            identifier=max(runs,key=lambda v:v['id'])['id'] if runs else None
+        result.append(analysis(name,identifier) if identifier else {'name':name,'conditions':[],'notes':[],'unreadable':'no explica qué hay que corregir.'})
+    return {'checks':result}
+
+
+def relevant(log,limit=12000):
+    """The lines around each error; the rest of a CI log is installation noise."""
+    lines=[re.sub(r'^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?|\x1b\[[0-9;]*[A-Za-z]','',v)[:400] for v in log.splitlines()]
+    chosen=set()
+    for i,line in enumerate(lines):
+        if re.search(r'##\[error\]|\bERROR\b|\bFAIL(ED|URE)?\b|\berror\b.{0,12}:|\w(Error|Exception)\b|✕|✗|×',line):chosen.update(range(max(0,i-3),min(len(lines),i+9)))
+    text='\n'.join(lines[i] for i in sorted(chosen)) or '\n'.join(lines[-80:])
+    return text if len(text)<=limit else text[:limit//2]+'\n…\n'+text[-limit//2:]
