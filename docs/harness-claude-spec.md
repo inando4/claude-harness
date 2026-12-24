@@ -4,7 +4,7 @@
 
 Modelo y esfuerzo: `/harness` y los agentes de implementación, QA y documentación declaran `model: inherit`: usan el modelo activo de la sesión principal. Al invocar o reanudar agentes no se pasa un modelo explícito. Los archivos declaran `effort: xhigh`; cambiar el modelo no cambia esta preferencia y los niveles disponibles dependen del modelo. En el [carril rápido](#cambios-pequeños-el-carril-rápido), el coordinador pide `high` para implementador y QA si la herramienta de agentes lo permite.
 
-Elige el modelo en tu sesión antes de ejecutar `/harness specs/mi-feature.md`. No hace falta repetir setup. Abre una sesión nueva para cargar las definiciones actualizadas; los trabajos y agentes ya iniciados conservan su configuración. Herencia documentada por Claude Code para [skills](https://code.claude.com/docs/en/skills#frontmatter-reference) y [subagentes](https://code.claude.com/docs/en/sub-agents#choose-a-model). No se lanzó una llamada al modelo para validar este cambio.
+Elige el modelo en tu sesión antes de ejecutar `/harness specs/Ready/mi-feature.md`. No hace falta repetir setup. Abre una sesión nueva para cargar las definiciones actualizadas; los trabajos y agentes ya iniciados conservan su configuración. Herencia documentada por Claude Code para [skills](https://code.claude.com/docs/en/skills#frontmatter-reference) y [subagentes](https://code.claude.com/docs/en/sub-agents#choose-a-model). No se lanzó una llamada al modelo para validar este cambio.
 
 El lanzamiento independiente antiguo (`--launch`) sigue iniciando su propia sesión con `--model claude-opus-5-6 --effort xhigh`; no conoce el modelo seleccionado en otra conversación. Sus agentes heredan el de esa sesión. Esta excepción no afecta al flujo habitual `/harness <spec>`, que continúa en la conversación actual.
 
@@ -157,7 +157,7 @@ Conserva el paquete reutilizable como respaldo. Si decides versionar la configur
 Con setup completado, escribe en la sesión de origen:
 
 ```text
-/harness specs/mi-feature.md
+/harness specs/Ready/mi-feature.md
 ```
 
 Pasa una sola spec. Claude ejecuta internamente `start <ruta> --session-id <sesión-actual>` y continúa en esta conversación: implementador, QA y documentalista son subagentes con contexto separado. No hay attach ni otra terminal. El coordinador permanece en el controlador; todos los cambios de producto usan rutas absolutas de los worktrees. Repetir la orden recupera el trabajo existente. Una segunda spec requiere otra sesión. Dos sesiones conservan bases, puertos y ramas independientes; cada QA vincula su Chrome independiente justo antes de explorar.
