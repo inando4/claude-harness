@@ -187,9 +187,27 @@ def grouped_checks(h,s):
                 lambda step=step,identifier=identifier:execute(h,s,step,identifier+'.log'),phase=phase)
             summary.update(result)
         if phase=='checks':
-            skipped={row['id'] for row in h.verification_module().not_repeated(s)}
+            module=h.verification_module();skipped={row['id'] for row in module.not_repeated(s)+module.deferred(s)}
             absent={name for step in h.config()['checks'] if step.get('id') in skipped for name in step.get('reports',[])}
             summary=read_reports(h,s,{name:pattern for name,pattern in all_reports.items() if name not in absent})
+    return summary
+
+
+def final_checks(h,s):
+    """The suites that the correction rounds left for the end, complete and on the accepted version."""
+    module=h.verification_module();waiting=s['finalChecks']['checks'];summary={};cfg=h.config()
+    def run(phase,selected):
+        for i,step in enumerate(cfg.get(phase,[])):
+            if not selected(step):continue
+            identifier=step.get('id',f'{phase}-{i}')
+            reports={name:cfg['testReports'][name] for name in step.get('reports',[])} if phase=='checks' else {}
+            summary.update(module.group(h,s,step,identifier,reports,
+                lambda:execute(h,s,step,identifier+'.log'),phase=phase,final=True))
+    run('setup',lambda step:module.reusable(h,step))
+    run('checks',lambda step:step.get('id') in waiting)
+    # A suite may clean what the others left: valid receipts are reused and, as in a round, build comes last.
+    run('checks',lambda step:module.reusable(h,step) and step.get('id') not in waiting)
+    run('build',lambda step:True)
     return summary
 
 
