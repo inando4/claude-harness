@@ -72,7 +72,7 @@ class ReportAndMetricsTests(unittest.TestCase):
         with patch('builtins.print'): h.qa_template(self.s)
         p=h.jobdir(self.s['id'])/'artifacts'/('qa-report-'+'a'*64+'.json')
         report=json.loads(p.read_text());self.assertEqual(report['version'],self.s['qaVersion']);self.assertEqual(report['status'],'blocked')
-        self.assertEqual(report['criteria'],[{'id':'AC-1','status':'pending','evidence':''}])
+        self.assertEqual(report['criteria'],[{'id':'AC-1','status':'pending','evidence':'','covers':[]}])
         p.write_text('existing evidence')
         with patch('builtins.print'): h.qa_template(self.s)
         self.assertEqual(p.read_text(),'existing evidence')

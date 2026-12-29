@@ -10,6 +10,10 @@ import subprocess
 import time
 
 
+# Only while the version is being checked or reviewed may a suite be left for the end.
+OWING={'checking','ready_for_qa','qa'}
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
@@ -19,11 +23,14 @@ def validate(h):
     for phase in ('setup', 'checks', 'build'):
         for step in cfg.get(phase, []):
             if 'id' not in step:
-                h.require(not step.get('cache') and not step.get('dependsOn'), 'cache/dependsOn requiere id estable.')
+                h.require(not any(step.get(v) for v in ('cache','dependsOn','defer')), 'cache/dependsOn/defer requiere id estable.')
                 continue
             name = step['id']
             h.require(isinstance(name,str) and re.fullmatch(r'[a-z][a-z0-9_-]*',name) and name not in seen, 'ID de comprobación inválido o repetido.')
             h.require(isinstance(step.get('cache', False), bool), 'cache debe ser booleano.')
+            h.require(isinstance(step.get('defer', False), bool), 'defer debe ser booleano.')
+            h.require(not step.get('defer') or phase=='checks' and not step.get('outputs') and not dependents(h,name),
+                      'defer solo vale en un paso de checks sin outputs y del que no dependa otro: '+name)
             h.require(set(step.get('dependsOn',[])) <= seen, 'dependsOn debe referir a grupos anteriores; no ciclos.')
             scopes=step.get('inputs', [{'repo':step.get('repo')}])
             roots=[str(h.repository_root(None,v.get('repo'))) for v in scopes]
@@ -38,7 +45,7 @@ def validate(h):
                 h.require(isinstance(tool,str) and tool and not tool.startswith('-'), 'Herramienta inválida.')
             if phase=='checks':owners.extend(step.get('reports',[]))
             seen.add(name)
-    if any(step.get('cache') for step in cfg['checks']):
+    if any(step.get('cache') or step.get('defer') for step in cfg['checks']):
         h.require(len(owners)==len(set(owners)) and set(owners)==set(cfg['testReports']),
                   'Cada informe debe pertenecer exactamente a un check mediante reports.')
 
@@ -123,6 +130,10 @@ def key(h,s,step):
     return digest(components(h,s,step))
 
 
+def dependents(h,name):
+    return [v['id'] for phase in ('setup','checks','build') for v in h.config().get(phase,[]) if name in v.get('dependsOn',[])]
+
+
 def untouched(h,s,step,phase):
     """Commits that already hold every input of a check, or None when it has to run.
 
@@ -132,7 +143,7 @@ def untouched(h,s,step,phase):
     if s.get('forceVerification') or phase!='checks' or not step.get('cache') or step.get('usesDatabase') is not False:return None
     if not step.get('inputs') or step.get('outputs'):return None
     steps={v['id']:v for name in ('setup','checks','build') for v in h.config().get(name,[]) if 'id' in v}
-    if any(step['id'] in v.get('dependsOn',[]) for v in steps.values()):return None
+    if dependents(h,step['id']):return None
     pending=[step];scopes=[]
     while pending:
         current=pending.pop();scopes+=current.get('inputs') or [{'repo':current.get('repo')}]
@@ -154,16 +165,43 @@ def not_repeated(s):
     return [{'id':name,'bases':row['bases']} for name,row in s.get('receipts',{}).items() if row.get('status')=='not_repeated']
 
 
+def deferrable(h,step):
+    """Nothing before the approval needs this very run. A live database needs the project to say so."""
+    if step.get('defer') is False or step.get('outputs') or dependents(h,step['id']):return False
+    return step.get('defer') is True or bool(step.get('cache')) and step.get('usesDatabase') is False
+
+
+def complete_run(h,s,step):
+    """What a complete pass of this job proves; integrating upstream or another definition starts again."""
+    return {'definition':digest(step),'bases':h.repositories_module().bases(h,s)}
+
+
+def postponed(h,s,step,identifier,phase):
+    """Correction rounds leave a suite that already passed complete in this job for one last run."""
+    if s.get('forceVerification') or phase!='checks' or not step.get('id') or not deferrable(h,step):return False
+    run=complete_run(h,s,step)
+    # Without a recorded base nobody would notice that another one was integrated.
+    return bool(run['bases']) and s.get('completeRuns',{}).get(identifier)==run
+
+
+def deferred(s):
+    """Suites this version still owes: never a pass, and nobody can approve while one is left."""
+    return [{'id':name,'repos':row['repos']} for name,row in s.get('receipts',{}).items() if row.get('status')=='deferred']
+
+
 def cold(h,s,service):
-    """The preview compiles its repository from scratch when the check that did it was not repeated."""
+    """The preview compiles its repository from scratch when the check that did it did not run."""
     name=service.get('repo') or h.repositories_module().primary(h)
-    return any(name in row['bases'] for row in not_repeated(s))
+    return any(name in row['bases'] for row in not_repeated(s)) or any(name in row['repos'] for row in deferred(s))
 
 
-def group(h,s,step,identifier,reports,execute,phase=None):
-    cached=bool(step.get('cache'))
-    # Live database checks must always execute; Testcontainers-only suites declare usesDatabase:false.
-    eligible=cached and (not h.has_database() or step.get('usesDatabase',True) is False)
+def reusable(h,step):
+    """Live database checks must always execute; Testcontainers-only suites declare usesDatabase:false."""
+    return bool(step.get('cache')) and (not h.has_database() or step.get('usesDatabase',True) is False)
+
+
+def group(h,s,step,identifier,reports,execute,phase=None,final=False):
+    eligible=reusable(h,step)
     before=key(h,s,step) if eligible else None
     receipts=s.setdefault('receipts',{})
     old=receipts.get(identifier)
@@ -181,6 +219,7 @@ def group(h,s,step,identifier,reports,execute,phase=None):
             return old.get('summary',{})
         reason='evidencia ausente o modificada'
     elif old and old.get('status')=='not_repeated':reason='cambiaron sus entradas respecto de la base'
+    elif old and old.get('status')=='deferred':reason='pendiente de las rondas de corrección'
     elif old:reason='cambiaron entradas, herramientas o dependencias'
     bases=untouched(h,s,step,phase)
     if bases:
@@ -190,7 +229,15 @@ def group(h,s,step,identifier,reports,execute,phase=None):
         receipts[identifier]={'status':'not_repeated','bases':bases,'definition':digest(step),'attempt':s.get('attempt')}
         h.step_event(s,identifier,'not_repeated','sus entradas son iguales a la base '+', '.join(n+' '+v[:12] for n,v in bases.items()),0)
         return {}
+    if not final and postponed(h,s,step,identifier,phase):
+        for pattern in reports.values():
+            for p in h.adapter_call('matching',s,pattern):p.unlink()
+        repos=[v.get('repo') or h.repositories_module().primary(h) for v in step.get('inputs') or [{'repo':step.get('repo')}]]
+        receipts[identifier]={'status':'deferred','repos':repos,'definition':digest(step),'attempt':s.get('attempt')}
+        h.step_event(s,identifier,'deferred','ya pasó completa en este trabajo; se repite una vez, cuando QA acepte la versión',0)
+        return {}
     receipts.pop(identifier,None)
+    s.get('completeRuns',{}).pop(identifier,None)
     h.step_event(s,identifier,'running',reason,0)
     started=time.monotonic()
     for pattern in reports.values():
@@ -205,6 +252,7 @@ def group(h,s,step,identifier,reports,execute,phase=None):
                               'log':str(log),'logSha256':h.sha(log),'attempt':s.get('attempt'),
                               'definition':digest(step),'archives':archive_reports(h,s,identifier,reports)}
         if eligible: receipts[identifier]['components'] = components(h,s,step)
+        if phase=='checks' and step.get('id') and deferrable(h,step):s.setdefault('completeRuns',{})[identifier]=complete_run(h,s,step)
         h.step_event(s,identifier,'passed',reason,time.monotonic()-started)
         return summary
     except BaseException as error:
@@ -235,7 +283,11 @@ def validate_receipts(h,s):
     """Gate QA/review on the evidence actually produced for every reusable group."""
     for phase in ('setup','checks','build'):
         for step in h.config().get(phase,[]):
-            if not step.get('cache') or (h.has_database() and step.get('usesDatabase',True) is not False):continue
+            if s.get('receipts',{}).get(step.get('id'),{}).get('status')=='deferred':
+                h.require(s['stage'] in OWING,'Falta la pasada completa de '+step['id']+': se ejecuta al registrar un pase de QA, antes de tu aprobación.')
+                h.require(s['receipts'][step['id']]['definition']==digest(step),'Resultado invalidado: '+step['id']+' (cambió su definición).')
+                continue
+            if not reusable(h,step):continue
             old=s.get('receipts',{}).get(step['id'],{})
             if old.get('status')=='not_repeated':
                 h.require(old.get('definition')==digest(step) and untouched(h,s,step,phase),

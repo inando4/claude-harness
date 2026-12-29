@@ -995,6 +995,8 @@ def verify(s, force=False):
         resume_runtime(s)
     require(migrations_compatible(s),
             'Cambió una migración después de aplicarse al clon: ejecuta reset-db y repite desde el snapshot.')
+    if not force and accepted(s): return complete(s)
+    s.pop('finalChecks', None)
     s.pop('reviewRequest', None)
     s.pop('userConsent', None)
     s.pop('approval', None)
@@ -1049,12 +1051,87 @@ def verify(s, force=False):
             s['stage'] = 'paused'
         save(s, 'checks_failed')
         raise
+    except KeyboardInterrupt:
+        interrupted(s)
+        raise
     finally:
         s.pop('currentCommand',None)
         s.pop('forceVerification',None)
         s['operationFinishedAt']=time.time()
         save(s,'verify_attempt_finished')
         _execution=None
+
+
+def accepted(s):
+    """QA already passed this very version, in this lane and scope: only its last checks are missing."""
+    final = s.get('finalChecks')
+    return (bool(final) and s.get('qa', {}).get('status') == 'pass' and final == dict(acceptance(s), checks=final['checks'])
+            and final['version'] == version(s))
+
+
+def acceptance(s):
+    # Git may ignore a spec, so the version alone does not notice that it changed.
+    status = runtime_module('spec_status')
+    return {'version': s.get('qaVersion'), 'lane': runtime_module('lane').fast(s), 'decisions': len(s.get('scopeDecisions', [])),
+            'specs': {p: status.fingerprint(CoreContext(), s, p) for p in s.get('specs', [])}}
+
+
+def complete(s, checks=None):
+    """Run once what the correction rounds left for the end, then hand the version to the user.
+
+    The list is kept until every one passes: a failed suite has no receipt that remembers it.
+
+    A failure keeps the pass of QA for the same version only: any change goes back to verify and QA.
+    """
+    global _execution
+    s['finalChecks'] = dict(acceptance(s), checks=checks or s['finalChecks']['checks'])
+    s.pop('blockedPhase', None)
+    s['stage'] = 'checking'
+    s.pop('operationFinishedAt', None)
+    begin_attempt(s, 'final_checks')
+    phase = 'infrastructure'
+    try:
+        before = job_fingerprint(s)
+        # The suites rebuild what the services run from, and need the memory.
+        stop_preview(s)
+        phase = 'checks'
+        s.setdefault('tests', {}).update(adapter_call('final_checks', s))
+        require(job_fingerprint(s) == before, 'Cambió código durante las comprobaciones.')
+        phase = 'infrastructure'
+        preview(s)
+        preview_valid(s)
+        require(version(s) == s['qaVersion'], 'Cambió la versión durante las últimas comprobaciones; repite verify y QA.')
+        s.pop('finalChecks')
+        deliver(s)
+        save(s, 'final_checks_passed')
+    except Exception as error:
+        if isinstance(error, (InfrastructureBlocked, FileNotFoundError, subprocess.TimeoutExpired)): phase = 'infrastructure'
+        if phase == 'checks': s['cycles'] += 1
+        s['blockedPhase'] = phase
+        s['stage'] = 'paused' if s['cycles'] >= s.get('maxCycles', config()['maxCorrectionCycles']) else 'blocked'
+        save(s, 'final_checks_failed')
+        raise
+    except KeyboardInterrupt:
+        interrupted(s)
+        raise
+    finally:
+        s.pop('currentCommand', None)
+        s['operationFinishedAt'] = time.time()
+        save(s, 'final_checks_finished')
+        _execution = None
+
+
+def interrupted(s):
+    """Ctrl-C closes the attempt: without a stage of its own, the next verify would wait for it forever."""
+    s['stage'] = 'blocked'
+    s['blockedPhase'] = 'infrastructure'
+
+
+def deliver(s):
+    s['stage'] = 'awaiting_human_approval'
+    s['approvedCandidate'] = version(s)
+    s['docsBaseline'] = job_inventory(s)
+    s['productBaseline'] = job_fingerprint(s, product_only=True)
 
 
 @in_job_environment
@@ -1132,6 +1209,7 @@ def report_errors(report, s):
     # Without a change in the interface, the real calls to the API take the place of the screens.
     called = bounded and runtime_module('lane').form(s) == 'api'
     if bounded: errors += runtime_module('lane').report_errors(CoreContext(), s, report, criteria_ids(s))
+    else: errors += runtime_module('qa_context').report_errors(CoreContext(), s, report)
     if report.get('status') != 'pass': return errors
     check(report.get('findings') == [], 'No puede pasar QA con hallazgos pendientes.')
     check(called or report.get('browser') == 'chrome' and report.get('headed') is True, 'QA requiere Google Chrome visible.')
@@ -1179,6 +1257,9 @@ def qa_template(s):
         if ids: report['criteria'] = [{'id': v, 'status': 'pending', 'evidence': ''} for v in ids]
         skipped = verification_module().not_repeated(s)
         if skipped: report['notRepeatedChecks'] = skipped
+        waiting = verification_module().deferred(s)
+        if waiting: report['deferredChecks'] = waiting
+        runtime_module('qa_context').prefill(CoreContext(), s, report)
         atomic(path, report)
     print(str(path))
 
@@ -1205,6 +1286,7 @@ def brief(s):
     value['bases']=repositories_module().bases(CoreContext(),s) if s.get('repositories') else {}
     value['checks']={k:{f:v.get(f) for f in ('status','summary','attempt')} for k,v in s.get('receipts',{}).items()}
     value['notRepeatedChecks']=verification_module().not_repeated(s)
+    value['deferredChecks']=verification_module().deferred(s)
     value['checkPlan']=[{k:step[k] for k in ('id','repo','cwd','command','reports') if k in step}
                         for step in cfg.get('checks',[])]
     value['testReports']=cfg.get('testReports',{})
@@ -1231,21 +1313,24 @@ def qa_result(s, path):
     # Only a pass certifies a revision and therefore needs exact current evidence.
     if report['status'] == 'pass':
         require(version(s) == s['qaVersion'], 'Cambió la versión: vuelve a verificar antes de aprobar QA.')
+    waiting = report['status'] == 'pass' and verification_module().deferred(s)
+    # An upstream change would repeat them: notice it before spending the time.
+    if waiting: runtime_module('synchronization').guard(CoreContext(), s)
     s['qa'] = report
+    bounded = runtime_module('lane').fast(s)
     if report['status'] == 'pass':
         preview_valid(s)
-        s['stage'] = 'awaiting_human_approval'
-        s['approvedCandidate'] = version(s)
-        s['docsBaseline'] = job_inventory(s)
-        s['productBaseline'] = job_fingerprint(s, product_only=True)
+        if not waiting: deliver(s)
     else:
         if report['status']=='fail': s['cycles'] += 1
         runtime_module('lane').judge(s, report)
         s['stage'] = ('paused' if s['cycles'] >= s.get('maxCycles', config()['maxCorrectionCycles'])
                       else 'blocked' if report['status'] == 'blocked' else 'implementing')
+    runtime_module('qa_context').record(CoreContext(), s, report, bounded)
     atomic(jobdir(s['id']) / 'qa.json', report)
     save(s, 'qa_' + report['status'])
     release_browser(s)
+    if waiting: complete(s, [row['id'] for row in waiting])
     print(json.dumps(public(s), indent=2, ensure_ascii=False))
 
 
@@ -1373,6 +1458,8 @@ def feedback(s, message):
     s.pop('approval', None)
     s.pop('qa', None)
     s['feedback'] = message
+    # The user found something that QA had passed: the next review starts from zero.
+    runtime_module('qa_context').forget(CoreContext(), s)
     save(s, 'feedback')
     release_browser(s)
 

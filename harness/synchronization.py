@@ -125,7 +125,7 @@ def begin(h,s,targets):
     record=s['synchronization'];previous=record.get('previousStage',s['stage'])
     h.require(previous not in {'preparing','paused','completed','cancelled','cleaning'},'No se sincroniza en esta etapa.')
     h.require(not any(v.get('removalStarted') for v in s['publication']['repos'].values()),'La limpieza ya comenzó; no se modifica el trabajo.')
-    approved=bool(s.get('approval'));passed=s.get('qa',{}).get('status')=='pass'
+    approved=bool(s.get('approval'));passed=s.get('qa',{}).get('status')=='pass' and not s.get('finalChecks')
     reuse=False
     if passed:
         try:

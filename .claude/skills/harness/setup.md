@@ -53,6 +53,8 @@ Todos los campos son opcionales. `enabled: false` envía todo al carril completo
 
 En ambos carriles, una suite no se repite si sus archivos son iguales a los de la base. Para eso su paso de `checks` necesita `cache: true`, `usesDatabase: false` e `inputs` explícitos, sin `outputs` y sin que otro paso dependa de él. `verify --force` la ejecuta de todos modos.
 
+Con esas mismas condiciones, una suite que ya pasó completa en el trabajo no se repite en cada corrección: se ejecuta una vez más sobre la versión que QA aprueba, antes de la revisión humana. `defer` es opcional en un paso de `checks`: `false` la ejecuta en cada vuelta; `true` también deja para el final una suite con `usesDatabase: true` o sin caché. Proponlo solo si comprobaste que crea y borra sus propios datos o esquemas, sin tocar los que revisa QA, y nunca en un paso con `outputs` o del que dependa otro.
+
 ## Mapa de documentación
 
 Dice qué documento se actualiza cuando cambia cada cosa. Se acuerda una vez; después el controlador lo aplica solo al cambio real de cada trabajo. Sin mapa todo funciona como siempre.

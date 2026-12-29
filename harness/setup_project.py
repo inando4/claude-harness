@@ -207,6 +207,7 @@ def record_runtime(h, s):
     if not path.exists(): return
     record = json.loads(path.read_text())
     if record.get('configSha256') != h.sha(h.ROOT/'harness/config.json'): return
+    if h.verification_module().deferred(s): return  # An earlier round of this job recorded the complete one.
     record['runtimeValidation'] = {'job':s['id'],'at':time.time(),'result':'checks_and_preview_passed',
                                   'notRepeated':[row['id'] for row in h.verification_module().not_repeated(s)],
                                   'qa':'pending','humanApproval':'pending'}

@@ -540,7 +540,9 @@ def summary(h,s):
     if files:rows+=[f'Archivos cambiados ({lane["fileCount"]}):',*('- '+v for v in files)]
     if lane.get('fileCount',0)>len(files):rows.append(f'- y {lane["fileCount"]-len(files)} más')
     order=merge_note(h,lane.get('changedFiles',{})) if s.get('publication') else None
-    return '\n'.join(rows+[v for v in (skipped,order) if v])
+    kept=[v['id'] for v in (s.get('qa') or {}).get('criteria') or [] if isinstance(v,dict) and v.get('keptFrom')]
+    kept='Criterios que QA comprobó en una revisión anterior y no repitió, porque sus archivos no cambiaron: '+', '.join(kept)+'.' if kept else None
+    return '\n'.join(rows+[v for v in (skipped,kept,order) if v])
 
 
 def published(h,s):

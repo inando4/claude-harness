@@ -69,6 +69,7 @@ def summarize(h, s, transcript=None):
         attempts.append({'attempt': folder.name, 'executed': [v['id'] for v in rows if v['status']=='passed'],
                          'reused': [v['id'] for v in rows if v['status']=='reused'],
                          'notRepeated': [v['id'] for v in rows if v['status']=='not_repeated'],
+                         'deferred': [v['id'] for v in rows if v['status']=='deferred'],
                          'failed': [v['id'] for v in rows if v['status']=='failed'],
                          'unfinished': [k for k,v in last.items() if v['status']=='running'],
                          'executedSeconds': round(sum(v.get('durationSeconds',0) for v in rows),3)})

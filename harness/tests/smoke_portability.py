@@ -148,11 +148,26 @@ Path('.harness/reports/junit.xml').write_text('<testsuite tests="1" failures="0"
                 h.verify(state);h.preview_valid(state)
                 assert state['previews']['web']['pid']!=first_pids['web']
                 if stack=='separate-repos':assert state['previews']['api']['pid']==first_pids['api']
+                # A correction leaves the suite that already passed for one last run.
+                changed='tests-'+('frontend' if stack=='separate-repos' else 'main')
+                assert [v['id'] for v in h.brief(state)['deferredChecks']]==[changed] and int(count.read_text())==2
                 h.qa_start(state)
-                # Deliberately no synthetic QA pass or human approval.
+                # A synthetic report proves the transition of the controller, not a review.
+                artifacts=h.jobdir(state['id'])/'artifacts';artifacts.mkdir(exist_ok=True);(artifacts/'proof.txt').write_text('synthetic')
+                report=json.loads((root/'harness/qa-report.example.json').read_text())
+                report.update(version=state['qaVersion'],status='pass',visualInspection=True,migrationVerified=True,integration='synthetic',e2e='synthetic',
+                              criteria=[{'id':'AC-1','status':'pass','evidence':'synthetic'}],artifacts=['proof.txt'],limitations=['Synthetic'],
+                              exploration={'tool':'playwright-mcp','scenarios':['synthetic'],'evidence':['proof.txt']},
+                              repeatableE2E={'framework':'playwright','runner':'none','command':['none'],'testFiles':['none'],'exitCode':0,'passed':1,'report':'proof.txt'})
+                h.atomic(artifacts/'report.json',report);reviewed=dict(state['previews'])
+                h.qa_result(state,artifacts/'report.json')
+                assert state['stage']=='awaiting_human_approval' and state['receipts'][changed]['status']=='passed' and not h.brief(state)['deferredChecks']
+                assert int(count.read_text())==(2 if stack=='separate-repos' else 3)
+                assert all(state['previews'][k]['pid']!=v['pid'] for k,v in reviewed.items());h.preview_valid(state)
+                # Deliberately no synthetic human approval.
                 h.release_browser(state)
                 other=h.load('second');assert other['stage']==('ready_for_qa' if stack=='separate-repos' else 'implementing')
-                print('PASS:',stack,'installation, setup, start, isolated worktrees/ports, checks, Graphify,',len(cfg['services']),'live service(s), checks not repeated on the base, cached checks, graph refresh, stable PIDs, force, QA gate')
+                print('PASS:',stack,'installation, setup, start, isolated worktrees/ports, checks, Graphify,',len(cfg['services']),'live service(s), checks not repeated on the base, cached checks, graph refresh, stable PIDs, force, QA gate, suite left for the accepted version')
             finally:
                 for state in jobs:h.stop_preview(state)
     print('Disposable repositories removed. No Claude/model calls, original repository or database changes.')
