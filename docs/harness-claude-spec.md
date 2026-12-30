@@ -53,6 +53,7 @@ Cada instalación tiene un controlador en un repositorio principal (normalmente 
 | [Setup asistido](../.claude/skills/harness/setup.md) | Instrucciones de descubrimiento y configuración para Claude |
 | [Carril rápido](../.claude/skills/harness/fast.md) | Qué cambia para el coordinador en ese carril |
 | [Base de documentos](../.claude/skills/harness/documentos.md) | Qué documentos ofrece setup a un proyecto que no tiene ninguno |
+| [Copia propia](../harness/database_copy.py) | Bases que el proyecto levanta y quita con sus comandos |
 | [Soporte de setup](../harness/setup_project.py) | Inspección, validación, snapshot autorizado e inicio simplificado |
 | [Implementador](../.claude/agents/harness-implementer.md) | Implementación y correcciones |
 | [QA](../.claude/agents/harness-qa.md) | Revisión independiente, tests y navegador visible |
@@ -110,7 +111,7 @@ Referencia técnica para ajustes avanzados: las plantillas genéricas empiezan c
 | `requiredTools` | Ejecutables adicionales: npm, uv, dotnet, etc. |
 | `setup`, `checks`, `build` | Listas de pasos con `command` (argumentos separados), `cwd` relativo, `repo` opcional y `env` opcional |
 | `testReports` | Nombre de suite → ruta/glob JUnit XML generado por checks, o `{repo, glob}` |
-| `database` | `provider: none`, o `postgres` con image, schema, migratorRole, appRole e historySql |
+| `database` | `provider: none`, `postgres` con image, schema, migratorRole, appRole e historySql, o `project` si [el proyecto levanta su propia copia](#copia-propia-del-proyecto) |
 | `migrationSetup` | Pasos opcionales para instalar dependencias o construir el migrador en el checkout temporal del setup; mismo formato que setup. |
 | `migrationFiles`, `migrate` | Globs de migraciones (texto o `{repo, glob}`) y paso que las aplica al clon |
 | `integrationChecks`, `integrationReports` | Pasos e informes adicionales, ejecutados **después de migrar**; deben declararse juntos |
@@ -139,6 +140,34 @@ Cada comando se ejecuta directamente, sin interpretación de shell. Ejemplo: `["
 Variables disponibles dentro de argumentos y valores de `env`: `${PORT}`, `${URL}`, `${HOST}`, `${PORT_WEB}`, `${URL_API}` (según los nombres de servicios), `${JOB_ID}`, `${WORKTREE}` (del repo del paso), `${WORKTREE_BACKEND}`, `${WORKTREE_FRONTEND}` (según nombres declarados), `${RUN_DIR}`. Con PostgreSQL: `${DATABASE_URL}`, `${DB_HOST}`, `${DB_PORT}`, `${DB_NAME}`, `${DB_USER}`, `${DB_PASSWORD}`, `${DB_CONTAINER}`, `${DB_RESOURCE_KEY}`, `${SCHEMA}`. `DB_RESOURCE_KEY` es la identidad registrada del clon (`resourceKey`), exportada también como `E2E_CLONE_ID`; no se reconstruye desde el nombre del trabajo. El E2E del frontend recibe `E2E_PG=${DB_CONTAINER}`, `PGUSER=${DB_USER}`, `PGDATABASE=${DB_NAME}`, `E2E_CLONE_ID=${DB_RESOURCE_KEY}`, `E2E_API=${URL_API}/api/v1` y `E2E_PORTAL=${URL_WEB}`. Solo una ejecución E2E por clon. Los checks unitarios que importen helpers E2E deben incluirlos en su huella; conserva esas entradas en los scopes correspondientes. También se exportan DATABASE_URL y las variables PG* con la conexión local. En `migrate` se usa el rol migrador; en aplicación y tests, el rol de aplicación. Si tu framework usa otras variables, mapea esos nombres en `env`. Los endpoints de API incluidos en un frontend compilado deben configurarse durante `build`, no solo al arrancarlo.
 
 `historySql` es un SELECT del historial de tu herramienta de migración, con orden estable; `${SCHEMA}` se sustituye por el esquema local validado. No depende de Flyway: adapta tabla/columnas a Prisma, Django, Liquibase, etc. La consulta se ejecuta en una transacción de solo lectura. El snapshot debe tener historial no vacío y ACL compatibles con los roles configurados. No cambies los nombres de roles de un backup sin preparar una copia compatible.
+
+### Copia propia del proyecto
+
+`provider: project` sirve cuando la base no es un PostgreSQL suelto, por ejemplo si el login vive en ella, o cuando el proyecto ya tiene un comando que levanta una copia local. El harness no pide snapshot: ejecuta ese comando al preparar cada trabajo y el de quitarla al terminar.
+
+```json
+"database": {
+  "provider": "project",
+  "schema": "public",
+  "ports": ["login", "db"],
+  "start": {"command": ["./copia.sh", "levantar"], "env": {"NOMBRE": "${DB_COPY}", "PUERTO": "${DB_PORT_LOGIN}", "PUERTO_BASE": "${DB_PORT_DB}"}},
+  "stop": {"command": ["./copia.sh", "quitar"], "env": {"NOMBRE": "${DB_COPY}"}},
+  "container": "${DB_COPY}-base",
+  "user": "postgres",
+  "name": "postgres",
+  "environment": "copia/${DB_COPY}/entorno",
+  "testAccount": "prueba@example.invalid"
+}
+```
+
+- `${DB_COPY}` es un nombre único por trabajo. Todos los contenedores deben llamarse así o empezar por `${DB_COPY}-`, y publicar puertos solo en `127.0.0.1`. `ports` pide puertos libres y los entrega como `${DB_PORT_<NOMBRE>}`.
+- Los dos comandos corren en la carpeta del controlador, no en el worktree, porque los datos de la copia suelen estar fuera de Git. `stop` debe poder repetirse y borrar también los volúmenes. Si deja contenedores, el harness se detiene y los nombra.
+- `environment` es un archivo de líneas `CLAVE=valor` que deja `start`. Sus valores llegan a pruebas y servicios, y también se usan como `${CLAVE}`. Se rechaza si alguna dirección no es de este equipo.
+- `container`, `user` y `name` indican dónde ejecutar `psql`; por defecto, usuario y base `postgres`.
+- `migrate`, `migrationFiles` y `historySql` son opcionales, pero van juntos. Sin ellos, el harness no aplica ni comprueba migraciones.
+- La copia puede actualizarse cuando quieras sin repetir setup. Cada trabajo conserva la que recibió; `reset-db` le da una nueva.
+
+El harness comprueba nombre, identidad y puertos de los contenedores, pero no puede saber qué hay dentro: el proyecto debe quitar credenciales, tareas automáticas y salidas a servicios reales. Si la copia tiene datos de personas, los agentes pueden verlos.
 
 Para otro stack no hace falta editar el controlador si se expresa mediante estos comandos e informes. Si necesitas lógica adicional, copia `adapters/commands.py` a un adaptador propio dentro de `harness/` y apunta `adapter` a él. Sus funciones reciben el contexto `h` del controlador: `migration_setup` (preparación del migrador para el preflight), `validate`, `tools`, `database_config`, `service_names`, `app_env`, `checks`, `test_summary`, `migration_history`, `migrations_version`, `migrate`, `integration_checks` y `services`. La gestión de bases incluida admite **PostgreSQL o ausencia de base**; otros motores requieren implementar un proveedor, no basta con cambiar su nombre en JSON.
 

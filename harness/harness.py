@@ -88,6 +88,15 @@ def has_database():
     return database_config()['provider'] != 'none'
 
 
+def database_copy():
+    return runtime_module('database_copy')
+
+
+def own_copy():
+    """The project starts and removes the database itself; there is no snapshot to restore."""
+    return database_config().get('provider') == 'project'
+
+
 def repositories_module():
     spec = importlib.util.spec_from_file_location('harness_repositories', ROOT/'harness/repositories.py')
     module = importlib.util.module_from_spec(spec)
@@ -128,8 +137,11 @@ def validate_config():
     adapter_call('validate')
     if cfg.get('publication',{}).get('enabled'):publication_module().validate(CoreContext())
     db = database_config()
-    require(db.get('provider') in {'postgres', 'none'}, 'Proveedor no soportado: usa postgres o none.')
-    if has_database():
+    require(db.get('provider') in {'postgres', 'project', 'none'}, 'Proveedor no soportado: usa postgres, project o none.')
+    if db['provider'] == 'project':
+        require(re.fullmatch(r'[a-z_][a-z0-9_]*', db.get('schema', '')), 'Identificador PostgreSQL inválido: schema')
+        database_copy().validate(CoreContext())
+    elif has_database():
         for key in ('schema', 'migratorRole', 'appRole'):
             require(re.fullmatch(r'[a-z_][a-z0-9_]*', db.get(key, '')), 'Identificador PostgreSQL inválido: ' + key)
         require(db['migratorRole'] != db['appRole'] and 'harness_owner' not in (db['migratorRole'], db['appRole']), 'Los roles deben ser diferentes.')
@@ -481,6 +493,7 @@ def db_info(s):
     if not has_database():
         require(not s.get('containerId'), 'No cambies el proveedor de un trabajo con clon activo.')
         return None
+    if own_copy(): return database_copy().inspect(CoreContext(), s)
     info = json.loads(run(['docker', 'inspect', s['container']]))[0]
     require(info['Id'] == s.get('containerId'), 'El contenedor fue sustituido; hay que revalidar.')
     require(info['Config'].get('Labels', {}).get(LABEL) == s['resourceKey'], 'Contenedor ajeno al trabajo.')
@@ -496,8 +509,9 @@ def db_info(s):
 def sql(s, statement):
     db_info(s)
     # psql lives inside our labelled container, never accepts a remote URL.
-    return run(['docker', 'exec', s['container'], 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1',
-                '-U', 'harness_owner', '-d', s['database'], '-Atc', statement])
+    container = s['databaseCopy']['container'] if s.get('databaseCopy') else s['container']
+    return run(['docker', 'exec', container, 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1',
+                '-U', s.get('databaseUser', 'harness_owner'), '-d', s['database'], '-Atc', statement])
 
 
 def migration_history(s):
@@ -530,6 +544,7 @@ def create_clone(s):
         s['migrationBefore'] = hashlib.sha256(b'no-database').hexdigest()
         save(s, 'no_database_declared')
         return
+    if own_copy(): return database_copy().create(CoreContext(), s)
     db = database_config()
     password = secrets.token_hex(24)
     atomic(d / 'secrets.json', {'password': password, 'rateLimitKey': secrets.token_hex(32)})
@@ -595,15 +610,8 @@ def create_clone(s):
     save(s, 'snapshot_restored')
 
 
-@in_job_environment
-def resume_runtime(s):
-    release_browser(s)
-    require_job_config(s)
-    if s['stage']=='checking':runtime_module('execution').recover(CoreContext(),s)
-    require(s['stage'] in {'implementing','blocked','ready_for_qa','qa','awaiting_human_approval'},'No se cambia runtime durante publicación o tras cierre.')
-    require(not s.get('approval'),'La entrega aprobada no se modifica; registra feedback si necesita cambios.')
-    require(not s.get('migrationFailed'),'Migración incierta: revisa su historial antes de recuperar runtime; no se reintenta automáticamente.')
-    require(has_database(),'Este trabajo no tiene clon PostgreSQL.')
+def start_clone(s):
+    """Same labelled container, volume and port; never a restored snapshot."""
     info=json.loads(run(['docker','inspect',s['container']]))[0]
     require(info['Id']==s.get('containerId') and info['Config'].get('Labels',{}).get(LABEL)==s['resourceKey'],'Contenedor ajeno o sustituido; no se inicia.')
     require(any(v.get('Name')==s['volume'] and v.get('Destination')=='/var/lib/postgresql/data' for v in info.get('Mounts',[])),'Cambió el volumen del clon.')
@@ -614,6 +622,19 @@ def resume_runtime(s):
             'El clon no tiene puerto fijo verificado; no se restaura ni cambia su destino automáticamente.')
     if not info['State']['Running']:run(['docker','start',s['container']])
     db_info(s)
+
+
+@in_job_environment
+def resume_runtime(s):
+    release_browser(s)
+    require_job_config(s)
+    if s['stage']=='checking':runtime_module('execution').recover(CoreContext(),s)
+    require(s['stage'] in {'implementing','blocked','ready_for_qa','qa','awaiting_human_approval'},'No se cambia runtime durante publicación o tras cierre.')
+    require(not s.get('approval'),'La entrega aprobada no se modifica; registra feedback si necesita cambios.')
+    require(not s.get('migrationFailed'),'Migración incierta: revisa su historial antes de recuperar runtime; no se reintenta automáticamente.')
+    require(has_database(),'Este trabajo no tiene clon PostgreSQL.')
+    if own_copy(): database_copy().resume(CoreContext(), s)
+    else: start_clone(s)
     # No pg_restore/reset: retain the existing clone and force fresh live QA.
     stop_preview(s);release_browser(s)
     for field in ('qa','qaVersion','approvedCandidate','reviewRequest','userConsent','checkedVersion'):
@@ -679,7 +700,10 @@ def prepare(a):
     validate_config()
     snapshot = None
     db = database_config()
-    if has_database():
+    if own_copy():
+        require(not a.snapshot, 'La copia la crea el propio proyecto; no se usa --snapshot.')
+        a.test_account = a.test_account or db['testAccount']
+    elif has_database():
         require(a.safe_snapshot, 'Confirma --safe-snapshot: backup autorizado y anonimizado, con cuenta de prueba.')
         require(a.snapshot, 'Falta --snapshot; nunca se conecta al origen automáticamente.')
         snapshot = Path(a.snapshot).expanduser().resolve()
@@ -1507,6 +1531,7 @@ def human_confirmation(s, verb):
 
 @in_job_environment
 def remove_clone(s):
+    if s.get('databaseCopy'): return database_copy().remove(CoreContext(), s)
     # Never remove a container/volume just because its name matches.
     if s.get('containerId'):
         info = json.loads(run(['docker', 'inspect', s['container']]))[0]
@@ -1534,7 +1559,7 @@ def reset_db(s):
     require(s['stage'] not in {'awaiting_human_approval', 'documenting', 'completed'},
             'Primero registra feedback; no se restaura una entrega en revisión/aprobada.')
     require(has_database(), 'Este proyecto no usa base de datos.')
-    require(sha(s['snapshot']) == s['snapshotSha256'], 'El snapshot original cambió.')
+    require(own_copy() or sha(s['snapshot']) == s['snapshotSha256'], 'El snapshot original cambió.')
     human_confirmation(s, 'RESTAURAR')
     stop_preview(s)
     remove_clone(s)
@@ -1669,7 +1694,8 @@ def doctor():
         checks['dockerServer'] = run(['docker', 'info', '--format', '{{.ServerVersion}}'], timeout=15) if has_database() else 'NO REQUERIDO'
     except (Blocked, OSError, subprocess.TimeoutExpired):
         checks['dockerServer'] = 'INACCESIBLE'
-    checks['snapshot'] = ('Se exige --snapshot y --safe-snapshot; nunca se obtiene del origen automáticamente.'
+    checks['snapshot'] = ('La copia la crea y la quita el propio proyecto.' if own_copy() else
+                          'Se exige --snapshot y --safe-snapshot; nunca se obtiene del origen automáticamente.'
                           if has_database() else 'No requerido: proyecto explícitamente sin base de datos.')
     if has_document_map():checks['documentation'] = runtime_module('doc_map').notices(CoreContext(), patterns=True) or 'OK'
     print(json.dumps(checks, indent=2, ensure_ascii=False))
