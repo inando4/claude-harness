@@ -35,7 +35,7 @@ borrador con `spec-draft` y solicitar una nueva autorización.
 Completar si se crea una pantalla o cambia su diseño. Para cambios sin impacto visual
 o que solo reutilizan componentes existentes, indicar «No aplica» y omitir el resto.
 
-- Maqueta o Artifact: [enlace al prototipo, imagen o boceto].
+- Maqueta: [enlace a la copia HTML guardada en `maqueta/`, junto a esta spec, o a la imagen].
 - Versión aprobada: [fecha/versión]. Usar la misma referencia durante implementación y QA.
 - Capturas locales aprobadas: [enlaces Markdown relativos a las imágenes], disponibles
   en los worktrees. Incluir pantalla, estado y dimensiones de la ventana en cada referencia.
