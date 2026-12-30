@@ -36,6 +36,7 @@ def validate(h):
         h.require('*' in glob or glob.endswith('.xml'), 'Usa un archivo o glob XML para testReports.')
     steps = cfg.get('migrationSetup', []) + cfg.get('setup', []) + cfg['checks'] + cfg.get('build', []) + cfg['services'] + cfg.get('integrationChecks', [])
     h.require(bool(cfg.get('integrationChecks')) == bool(cfg.get('integrationReports')), 'Configura integrationChecks e integrationReports juntos.')
+    if cfg['database']['provider'] == 'project' and cfg.get('migrate'): steps += [cfg['migrate']]
     if cfg['database']['provider'] == 'postgres':
         h.require(cfg.get('migrate') and cfg.get('migrationFiles'), 'Configura migrate y migrationFiles.')
         steps += [cfg['migrate']]
@@ -64,6 +65,11 @@ def variables(h, s, migrating=False, repo=None):
         values['URL_' + name.upper()] = f'http://localhost:{port}'
     if h.has_database():
         h.db_info(s)
+    if h.has_database() and s.get('databaseCopy'):
+        values.update(json.loads((h.jobdir(s['id'])/'secrets.json').read_text()))
+        values.update(h.database_copy().names(h, s), DB_CONTAINER=s['databaseCopy']['container'], DB_NAME=s['database'],
+                      SCHEMA=s['schema'], DB_RESOURCE_KEY=s['resourceKey'])
+    elif h.has_database():
         secret = json.loads((h.jobdir(s['id'])/'secrets.json').read_text())
         role = database_config(h)['migratorRole' if migrating else 'appRole']
         values.update(DB_HOST='127.0.0.1', DB_PORT=str(s['dbPort']), DB_NAME=s['database'],
@@ -86,7 +92,10 @@ def app_env(h, s, migrating=False):
     values = variables(h, s, migrating)
     env = h.clean_env()
     # Supply isolated DB defaults as well as explicitly configured app variable names.
-    if h.has_database():
+    if h.has_database() and s.get('databaseCopy'):
+        env.update(json.loads((h.jobdir(s['id'])/'secrets.json').read_text()))
+        env.update(DB_RESOURCE_KEY=values['DB_RESOURCE_KEY'], E2E_CLONE_ID=values['DB_RESOURCE_KEY'])
+    elif h.has_database():
         env.update(DATABASE_URL=values['DATABASE_URL'], PGHOST=values['DB_HOST'],
                    PGPORT=values['DB_PORT'], PGDATABASE=values['DB_NAME'], PGUSER=values['DB_USER'],
                    PGPASSWORD=values['DB_PASSWORD'], DB_RESOURCE_KEY=values['DB_RESOURCE_KEY'],
@@ -227,6 +236,7 @@ def migrations_version(h, s):
 
 def migration_history(h, s):
     if not h.has_database(): return 'no-database'
+    if not database_config(h).get('historySql') and h.own_copy(): return 'no-migrations'
     # PostgreSQL enforces read-only even if a project accidentally supplies write SQL.
     query = database_config(h)['historySql'].replace('${SCHEMA}', s['schema']).rstrip(';')
     return h.sql(s, 'BEGIN TRANSACTION READ ONLY; ' + query + '; COMMIT;')
@@ -238,7 +248,7 @@ def migration_setup(h, s):
 
 
 def migrate(h, s):
-    if h.has_database(): execute(h, s, h.config()['migrate'], 'migrate.log', migrating=True)
+    if h.has_database() and h.config().get('migrate'): execute(h, s, h.config()['migrate'], 'migrate.log', migrating=True)
 
 
 def integration_checks(h, s):

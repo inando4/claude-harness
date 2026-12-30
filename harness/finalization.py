@@ -100,6 +100,8 @@ def session_stop(h,s):
 def remove_database(h,s):
     """Tolerate a crash between container and volume removal; never remove replacements."""
     if not h.has_database():return
+    if h.own_copy():
+        h.remove_clone(s);s['publication']['database']={'removed':True};h.save(s,'cleanup_database_removed');return
     owned=s['publication'].setdefault('database',{'containerId':s.get('containerId'),'volume':s.get('volume')})
     h.save(s,'cleanup_database_identity_saved')
     # Inspect by recorded name too: a reused name with another id must be preserved.

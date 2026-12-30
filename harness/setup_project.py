@@ -97,13 +97,15 @@ def validate(h, args):
                       'El backup guardado cambió o no existe; indica --snapshot para autorizar el nuevo archivo.')
         if args.snapshot:
             h.require(h.has_database(), 'El proyecto declara que no usa base de datos.')
+            h.require(not h.own_copy(), 'La copia la crea el propio proyecto; no se usa --snapshot.')
             h.require(args.safe_snapshot, 'Confirma --safe-snapshot solo después de autorización del usuario.')
             p=Path(args.snapshot).expanduser().resolve()
             h.require(p.is_file(), 'Backup local inexistente.')
             with p.open('rb') as f:h.require(f.read(5)==b'PGDMP','El backup debe ser pg_dump custom (-Fc).')
             h.require(args.test_account, 'Falta la cuenta sintética del snapshot; no incluyas contraseña.')
             snapshot={'path':str(p),'sha256':h.sha(p),'testAccount':args.test_account,'authorizedAt':time.time()}
-        if not h.has_database():snapshot=None
+        if not h.has_database() or h.own_copy():snapshot=None
+        waiting=h.has_database() and not h.own_copy() and not snapshot
         record={'at':time.time(),'configSha256':h.sha(h.ROOT/'harness/config.json'),
                 'manifestSha256':signature(h),'snapshot':snapshot,'databaseSha256':db_signature,
                 'status':'configured','runtimeValidation':'pending'}
@@ -112,7 +114,7 @@ def validate(h, args):
             if old:
                 record['status']='blocked';record['blockedPhase']='tools';h.atomic(h.STORE/'setup.json',record)
             raise h.Blocked('Faltan herramientas o escritorio: setup no queda validado.')
-        record['status']='checking_database' if h.has_database() and snapshot else 'needs_snapshot'
+        record['status']='needs_snapshot' if waiting else 'checking_database'
         h.atomic(h.STORE/'setup.json',record)
         phase='testPreflight'
         try:
@@ -121,12 +123,12 @@ def validate(h, args):
             phase='testPreflight'
             record['testPreflight']=test_readiness(h)
             phase='databasePreflight'
-            record['databasePreflight']=h.preflight_module().database(h, snapshot) if snapshot or not h.has_database() else {'status':'needs_snapshot'}
+            record['databasePreflight']={'status':'needs_snapshot'} if waiting else h.preflight_module().database(h, snapshot)
         except Exception:
             record['status']='blocked'; record[phase]={'status':'failed'};record['blockedPhase']=phase
             h.atomic(h.STORE/'setup.json',record)
             raise
-        record['status']='ready' if not h.has_database() or snapshot else 'needs_snapshot'
+        record['status']='needs_snapshot' if waiting else 'ready'
         h.atomic(h.STORE/'setup.json',record)
         return record
 
@@ -182,6 +184,7 @@ def start_prepared(h, args):
         probe=record.get('databasePreflight', {})
         h.require(probe.get('status')=='passed', 'Falta comprobar restauración/migraciones: repite /harness setup.')
         h.require(probe.get('docker')==h.preflight_module().docker_identity(h), 'Cambió el contexto/motor Docker: repite /harness setup.')
+    if h.has_database() and not h.own_copy():
         h.require(snapshot and Path(snapshot['path']).is_file(), 'El backup autorizado ya no existe; repite setup.')
         h.require(h.sha(snapshot['path'])==snapshot['sha256'], 'El backup cambió; necesita nueva autorización en setup.')
     stem=unicodedata.normalize('NFKD',request['title'] if request else Path(args.spec[0]).stem).encode('ascii','ignore').decode().lower()

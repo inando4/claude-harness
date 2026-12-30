@@ -13,7 +13,8 @@ def docker_identity(h):
 
 def database(h, snapshot):
     if not h.has_database(): return {'status': 'not_required'}
-    h.require(snapshot and h.sha(snapshot['path']) == snapshot['sha256'], 'Falta snapshot autorizado vigente para comprobar infraestructura.')
+    snapshot = snapshot or {'path': None, 'sha256': None}
+    h.require(h.own_copy() or snapshot['path'] and h.sha(snapshot['path']) == snapshot['sha256'], 'Falta snapshot autorizado vigente para comprobar infraestructura.')
     identity = docker_identity(h)
     key = h.uuid.uuid4().hex[:12]
     job = 'setup-check-' + key
@@ -58,7 +59,7 @@ def database(h, snapshot):
         # Only this probe's labelled container and directory are disposable.
         # Cleanup failure remains blocked and discoverable; never claim ready.
         s['stage'] = 'blocked'; h.save(s, 'setup_preflight_cleanup_started')
-        if s.get('containerId'): h.remove_clone(s)
+        if s.get('containerId') or s.get('databaseCopy'): h.remove_clone(s)
         (directory/'secrets.json').unlink(missing_ok=True)
         if trees.exists(): shutil.rmtree(trees)
         s['stage'] = 'completed' if result else 'cancelled'
