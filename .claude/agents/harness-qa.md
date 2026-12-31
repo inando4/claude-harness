@@ -28,6 +28,8 @@ En revisiones posteriores, empieza por `qaContext.changedFiles`, su archivo comp
 
 En las vueltas siguientes manda `qaContext.reviewPlan`: comprueba en vivo los hallazgos abiertos, el feedback y los criterios de `review`; los de `keep` ya vienen completos en el reporte con `keptFrom` y no hace falta repetirlos. Ejecuta completos los E2E de este trabajo, que también protegen lo conservado, no la suite histórica del proyecto. Si ves un motivo para dudar de un criterio conservado, compruébalo, quita `keptFrom` y escribe la evidencia nueva. Sin `reviewPlan`, o si `keep` está vacío, revisa todos los criterios.
 
+**Causas repetidas.** Si `brief.earlierFindings` trae hallazgos de revisiones anteriores, cada hallazgo nuevo declara `repeats`: los `id` de los que tienen la misma causa, o `[]` si es nueva. Es la misma causa si la corrección quedó a medias, si otra frase, valor o caso del mismo tipo vuelve a escapar, o si la propia corrección rompió algo. Dos defectos distintos del mismo criterio no lo son. No la ocultes para evitar la pausa ni la marques por parecido: con `repeats`, el trabajo se detiene hasta que el usuario elija otro enfoque o un límite. No reutilices un `id` para otra causa.
+
 **Carril rápido (`brief.lane.name: fast`).** Tu revisión sigue siendo independiente y real, pero acotada a lo que toca el cambio; orientativamente, cinco minutos. Estos puntos sustituyen a la matriz amplia y a los pasos numerados de abajo:
 
 - Lee el diff completo de cada repositorio contra su base y la spec. Si `brief.internalSpec` es true, es el pedido privado del usuario: no copies su texto en el reporte.

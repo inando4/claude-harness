@@ -143,6 +143,35 @@ def report_errors(h, s, report):
     return errors
 
 
+def repeat_errors(s, report):
+    """From the second rejection on, each finding says whether an earlier one had the same cause."""
+    known={v['id'] for v in s.get('earlierFindings',[])};errors=[]
+    if not known or not isinstance(report.get('findings'),list):return errors
+    for row in report['findings']:
+        name=row.get('id') if isinstance(row,dict) else None
+        if not isinstance(name,str) or not name:errors.append('Cada hallazgo necesita un id.');continue
+        same=row.get('repeats')
+        if not isinstance(same,list) or not all(isinstance(v,str) for v in same):
+            errors.append(name+' debe declarar repeats: los id de hallazgos anteriores con la misma causa, o [] si es nueva.')
+        elif set(same)-known:errors.append('repeats de '+name+' nombra hallazgos que no existen: '+', '.join(sorted(set(same)-known))+'.')
+        elif name in known and name not in same:errors.append(name+' ya se usó en una revisión anterior: decláralo en repeats si es la misma causa o usa otro id.')
+    return errors
+
+
+def remember(s, report):
+    """The same cause twice means that the approach fails, not the last correction."""
+    found=[v for v in report['findings'] if isinstance(v,dict) and isinstance(v.get('id'),str) and v['id']]
+    again=[{k:v[k] for k in ('id','title','criteria','repeats') if k in v} for v in found if v.get('repeats')]
+    if again:s['repeatedCause']=again
+    known=s.setdefault('earlierFindings',[]);ids={v['id'] for v in known}
+    known.extend({k:v[k] for k in ('id','title','criteria') if k in v} for v in found if v['id'] not in ids)
+
+
+def settled(h, s):
+    h.require(not s.get('repeatedCause'),'QA encontró otra vez la misma causa ('+', '.join(v['id'] for v in s.get('repeatedCause') or [])+
+              '): no sigas corrigiendo igual. Propón al usuario otro enfoque o un límite con decision '+s['id']+' y espera su respuesta.')
+
+
 def test_source(path):
     from pathlib import Path
     p=Path(path)
