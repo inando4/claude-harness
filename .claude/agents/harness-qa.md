@@ -2,7 +2,7 @@
 name: harness-qa
 description: QA independiente con exploración visual mediante Playwright MCP y E2E repetibles mediante Playwright CLI/tests.
 model: inherit
-effort: xhigh
+effort: high
 disallowedTools: Agent
 mcpServers:
   - playwright:

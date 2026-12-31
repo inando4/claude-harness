@@ -2,7 +2,7 @@
 name: harness-implementer
 description: Implementa la spec de un trabajo preparado por el harness y corrige hallazgos de QA.
 model: inherit
-effort: xhigh
+effort: high
 tools: Read, Edit, Write, Glob, Grep, Bash
 ---
 
