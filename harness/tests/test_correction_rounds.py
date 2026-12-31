@@ -68,7 +68,51 @@ class Rounds(unittest.TestCase):
     def submit(self,value):
         path=self.artifacts/'report.json';path.write_text(json.dumps(value));h.qa_result(self.s,path)
 
-    def reject(self,**values):self.submit(self.report('fail',findings=[{'id':'QA-1','criteria':['AC-1']}],**values))
+    def reject(self,*repeats,**values):
+        """Another defect each time, unless it names the earlier ones with the same cause."""
+        name='QA-'+str(len(self.s.get('earlierFindings',[]))+1)
+        self.submit(self.report('fail',findings=[{'id':name,'title':'Defect '+name,'criteria':['AC-1'],'repeats':list(repeats)}],**values))
+
+
+class RepeatedCauseTests(Rounds):
+    """The same cause twice stops the corrections until the user chooses."""
+
+    def errors(self,**finding):return h.report_errors(self.report('fail',findings=[dict({'criteria':['AC-1']},**finding)]),self.s)
+
+    def again(self):
+        self.change('first');self.review();self.reject()
+        self.change('second');self.review();self.reject('QA-1')
+
+    def test_different_defects_never_stop_the_corrections(self):
+        for text in ('first','second','third'):
+            self.change(text);self.review();self.reject()
+        self.assertNotIn('repeatedCause',self.s);self.change('fourth');self.review()
+        self.assertEqual([v['id'] for v in h.brief(self.s)['earlierFindings']],['QA-1','QA-2','QA-3'])
+
+    def test_the_same_cause_waits_for_the_user_without_using_a_cycle(self):
+        self.again();self.change('third');runs=self.runs()
+        self.assertEqual(h.brief(self.s)['repeatedCause'],[{'id':'QA-2','title':'Defect QA-2','criteria':['AC-1'],'repeats':['QA-1']}])
+        self.assertIn('repeatedCause',h.public(self.s))
+        for action in (h.verify,h.recheck):
+            with self.assertRaisesRegex(h.Blocked,'misma causa'):action(self.s)
+        self.assertEqual((self.s['cycles'],self.s['stage'],self.runs()),(2,'implementing',runs))
+        h.record_decision(self.s,'AC-1: only the closed list counts')
+        self.assertNotIn('repeatedCause',h.load(self.s['id']));self.review();self.assertEqual(self.s['stage'],'qa')
+
+    def test_a_cause_found_two_reviews_ago_also_counts(self):
+        self.change('first');self.review();self.reject();self.change('second');self.review();self.reject()
+        self.change('third');self.review();self.reject('QA-1');self.assertTrue(self.s['repeatedCause'])
+
+    def test_the_first_review_declares_nothing_and_the_next_ones_must(self):
+        self.change('first');self.review();self.assertEqual(self.errors(id='QA-1'),[]);self.reject();self.change('second');self.review()
+        for finding,text in (({'id':'QA-2'},'debe declarar repeats'),({'id':'QA-2','repeats':'QA-1'},'debe declarar repeats'),
+                             ({'id':'QA-2','repeats':['QA-9']},'no existen: QA-9'),({'id':'QA-1','repeats':[]},'ya se usó'),({'repeats':[]},'necesita un id')):
+            self.assertIn(text,' '.join(self.errors(**finding)))
+        for finding in ({'id':'QA-2','repeats':[]},{'id':'QA-1','repeats':['QA-1']}):self.assertEqual(self.errors(**finding),[])
+
+    def test_a_later_pass_is_not_affected_by_earlier_findings(self):
+        self.change('first');self.review();self.reject();self.change('second');self.review();self.submit(self.report())
+        self.assertEqual(self.s['stage'],'awaiting_human_approval')
 
 
 class LastRunTests(Rounds):

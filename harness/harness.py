@@ -1007,6 +1007,7 @@ def verify(s, force=False):
     if s['stage']=='checking':runtime_module('execution').recover(CoreContext(),s)
     require(s['stage'] in {'implementing', 'blocked', 'ready_for_qa'}, 'Verifica desde implementación, bloqueo o listo para QA.')
     require(s['cycles'] < s.get('maxCycles', config()['maxCorrectionCycles']), 'Límite de correcciones alcanzado; requiere decisión humana.')
+    runtime_module('qa_context').settled(CoreContext(), s)
     if s.get('synchronization'):
         result=runtime_module('synchronization').sync(CoreContext(),s)
         if s['stage'] in {'documenting','awaiting_human_approval'}:return result
@@ -1234,6 +1235,7 @@ def report_errors(report, s):
     called = bounded and runtime_module('lane').form(s) == 'api'
     if bounded: errors += runtime_module('lane').report_errors(CoreContext(), s, report, criteria_ids(s))
     else: errors += runtime_module('qa_context').report_errors(CoreContext(), s, report)
+    errors += runtime_module('qa_context').repeat_errors(s, report)
     if report.get('status') != 'pass': return errors
     check(report.get('findings') == [], 'No puede pasar QA con hallazgos pendientes.')
     check(called or report.get('browser') == 'chrome' and report.get('headed') is True, 'QA requiere Google Chrome visible.')
@@ -1316,6 +1318,8 @@ def brief(s):
     value['testReports']=cfg.get('testReports',{})
     value['qaFindings']=[{k:v[k] for k in ('id','severity','criteria','title','files') if k in v}
                          for v in s.get('qa',{}).get('findings',[]) if isinstance(v,dict)]
+    value['earlierFindings']=s.get('earlierFindings',[])
+    value['repeatedCause']=s.get('repeatedCause')
     value['qaReport']=str(jobdir(s['id'])/'qa.json') if s.get('qa') else None
     value['qaReportTemplate']=report_example(s)
     value['artifacts']=str(jobdir(s['id'])/'artifacts')
@@ -1346,7 +1350,9 @@ def qa_result(s, path):
         preview_valid(s)
         if not waiting: deliver(s)
     else:
-        if report['status']=='fail': s['cycles'] += 1
+        if report['status']=='fail':
+            s['cycles'] += 1
+            runtime_module('qa_context').remember(s, report)
         runtime_module('lane').judge(s, report)
         s['stage'] = ('paused' if s['cycles'] >= s.get('maxCycles', config()['maxCorrectionCycles'])
                       else 'blocked' if report['status'] == 'blocked' else 'implementing')
@@ -1441,6 +1447,7 @@ def finish(s):
 def public(s):
     value = {k: s.get(k) for k in ('id', 'stage', 'branch', 'worktree', 'worktrees', 'repositories', 'specs', 'url', 'database',
              'dbPort', 'ports', 'schema', 'snapshotSha256', 'testAccount', 'cycles', 'specCompletion', 'approvedCandidate', 'sessionId', 'backgroundId', 'conversation')}
+    if s.get('repeatedCause'): value['repeatedCause'] = s['repeatedCause']
     return dict(value, lane=runtime_module('lane').brief(s))
 
 
@@ -1507,6 +1514,7 @@ def scope_text(s, text):
 def record_decision(s, text):
     decisions = s.setdefault('scopeDecisions', [])
     decisions.append({'id': f'D-{len(decisions)+1}', 'text': text, 'cycle': s['cycles'], 'at': time.time()})
+    s.pop('repeatedCause', None)
     save(s, 'scope_decision_by_user')
     return decisions[-1]
 

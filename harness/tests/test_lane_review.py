@@ -249,14 +249,14 @@ class EscalationTests(ReviewFixture):
         for severity in ('alta','Crítica','BLOQUEANTE','high'):
             for status in ('fail','blocked'):
                 with self.subTest(severity=severity,status=status):
-                    self.s.update(stage='qa',cycles=0,lane=fast());value=self.submit(self.rejected(severity,status))
+                    self.s.update(stage='qa',cycles=0,lane=fast(),earlierFindings=[]);value=self.submit(self.rejected(severity,status))
                     self.assertEqual((value['stage'],value['lane']['name']),('implementing' if status=='fail' else 'blocked','full'))
                     self.assertEqual(value['lane']['reasons'],['QA encontró un hallazgo grave.']);self.assertEqual(h.load(self.s['id'])['lane']['name'],'full')
 
     def test_the_second_rejection_escalates_and_one_minor_one_does_not(self):
         value=self.submit(self.rejected('baja'));self.assertEqual((value['lane']['name'],value['lane']['failedRounds']),('fast',1))
         self.s['stage']='qa';self.submit({'version':'v1','status':'blocked','findings':[]});self.assertEqual(self.s['lane']['name'],'fast')
-        self.s['stage']='qa';value=self.submit(self.rejected('media'))
+        self.s['stage']='qa';other=self.rejected('media');other['findings'][0].update(id='QA-2',repeats=[]);value=self.submit(other)
         self.assertEqual((value['lane']['name'],value['lane']['reasons']),('full',['QA rechazó el cambio dos veces.']))
 
     def test_the_controller_needs_to_know_how_serious_it_is(self):

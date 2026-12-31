@@ -65,6 +65,15 @@ su recorrido o una copia exportada del prototipo junto a las capturas.
 - Recarga, reintento o doble envío:
 - Otros casos relevantes:
 
+## Texto libre
+Completar si hay que entender lo que escribe una persona o una IA: detectar, clasificar,
+ocultar o contradecir. Si no, indicar «No aplica». No vale «detectar cualquier frase».
+
+- Cómo se decide: [dato marcado o estructurado / revisión con IA / lista cerrada de casos].
+- Ejemplos con los que se comprueba:
+- Si no se reconoce, hay duda o falla la IA:
+- Queda fuera:
+
 ## Datos y compatibilidad
 - Información que debe guardarse:
 - Comportamiento para registros existentes:
