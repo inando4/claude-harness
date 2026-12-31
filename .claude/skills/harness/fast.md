@@ -19,7 +19,6 @@ Repetir la orden recupera el mismo trabajo. Si `start` no encuentra el pedido, m
 
 ## Qué cambia durante el trabajo
 
-- **Esfuerzo:** implementador y QA con `high`, si la herramienta Agent ofrece ese parámetro. Al pasar al carril completo, `xhigh`.
 - **Carril:** mira `brief.lane` después de cada `verify`. Si es `full`, dile al usuario el motivo en una línea y sigue SKILL.md entero, con la misma spec y los mismos recursos.
 - **QA acotado:** con `fast`, `qa-template` crea un reporte más corto y **harness-qa** revisa solo lo que toca el cambio, en unos cinco minutos. `brief.lane.review` dice cómo: `screen`, si cambió la interfaz, usa las pantallas en Chrome visible contra el backend del trabajo; `api`, si solo cambió el backend, llama a la API real. Sigue siendo otro agente, con los previews reales: no lo sustituyas ni elijas tú la forma.
 - **Subir de carril:** `lane <id> full "<motivo>"` si el cambio afecta a más de lo previsto, si QA necesita bastante más tiempo o si lo pide el usuario. No hay vuelta atrás. En `qa`, repite `qa-template <id>` y QA completa el reporte largo; en revisión humana, el trabajo vuelve a `ready_for_qa`. El controlador sube solo ante un hallazgo grave, el segundo rechazo de QA o un cambio que deje de cumplir las condiciones.

@@ -2,11 +2,11 @@
 
 **Distribución pública · 2026-12-22.** Claude Code nativo, una spec por conversación, subagentes por etapa y controlador Python. El modo predeterminado conserva la conversación donde escribes `/harness specs/Ready/mi-feature.md`, incluida la aprobación humana. El modo anterior de sesión gestionada queda como opción técnica.
 
-Modelo y esfuerzo: `/harness` y los agentes de implementación, QA y documentación declaran `model: inherit`: usan el modelo activo de la sesión principal. Al invocar o reanudar agentes no se pasa un modelo explícito. Los archivos declaran `effort: xhigh`; cambiar el modelo no cambia esta preferencia y los niveles disponibles dependen del modelo. En el [carril rápido](#cambios-pequeños-el-carril-rápido), el coordinador pide `high` para implementador y QA si la herramienta de agentes lo permite.
+Modelo y esfuerzo: `/harness` y los agentes de implementación, QA y documentación declaran `model: inherit`: usan el modelo activo de la sesión principal. Al invocar o reanudar agentes no se pasa un modelo explícito. Implementador y QA declaran `effort: high` en los dos carriles; `/harness` y el documentador, `effort: xhigh`. Cambiar el modelo no cambia esta preferencia y los niveles disponibles dependen del modelo.
 
 Elige el modelo en tu sesión antes de ejecutar `/harness specs/Ready/mi-feature.md`. No hace falta repetir setup. Abre una sesión nueva para cargar las definiciones actualizadas; los trabajos y agentes ya iniciados conservan su configuración. Herencia documentada por Claude Code para [skills](https://code.claude.com/docs/en/skills#frontmatter-reference) y [subagentes](https://code.claude.com/docs/en/sub-agents#choose-a-model). No se lanzó una llamada al modelo para validar este cambio.
 
-El lanzamiento independiente antiguo (`--launch`) sigue iniciando su propia sesión con `--model claude-opus-5-6 --effort xhigh`; no conoce el modelo seleccionado en otra conversación. Sus agentes heredan el de esa sesión. Esta excepción no afecta al flujo habitual `/harness <spec>`, que continúa en la conversación actual.
+El lanzamiento independiente antiguo (`--launch`) sigue iniciando su propia sesión con `--model claude-opus-5-6 --effort xhigh`; no conoce el modelo seleccionado en otra conversación. Sus agentes heredan ese modelo y usan el esfuerzo que declaran. Esta excepción no afecta al flujo habitual `/harness <spec>`, que continúa en la conversación actual.
 
 ## 1. Flujo
 
@@ -267,7 +267,6 @@ Una spec normal también puede ir por el rápido si su cambio cumple; la spec vi
 | QA | Otro agente, con Chrome visible, clon y previews reales, solo en lo tocado. Si cambió la interfaz: el caso pedido, uno vacío o de error, consola y red, en escritorio y teléfono. Si solo cambió el backend: llamadas reales a la API con el caso pedido, uno inválido o vacío y uno sin permiso, el registro del servidor y una pantalla que lo use, si existe | Exploración amplia y E2E repetibles |
 | Reporte | Versión vigente, todos los criterios con evidencia, y pruebas tomadas en esa revisión: capturas de escritorio y teléfono, o un archivo por llamada con la petición y la respuesta, sin contraseñas ni tokens. El controlador decide cuál corresponde. E2E e integración, solo si se ejecutan | Sin cambios |
 | Documentación | Lo que pida el mapa; sin mapa, solo si un documento existente describe lo que cambió | Lo que pida el mapa y los archivos sin regla; sin mapa, siempre se revisa |
-| Esfuerzo de implementador y QA | `high` | `xhigh` |
 
 Worktrees, comprobaciones, tu revisión, la aprobación, el PR, el CI, tu merge, la limpieza y las correcciones son iguales en los dos.
 
@@ -626,6 +625,8 @@ La actualización mantiene reutilización de comprobaciones, recheck por lote, b
 Validación de v2.6: 161 pruebas del controlador aprobadas, más smoke de portabilidad con arranque conversacional en Python, Node y backend/frontend separados. Incluye idempotencia del inicio, sesiones y puertos independientes, reutilización de checks, confirmación exacta por hook, rechazo de versión/sesión incorrecta y limpieza de dos repos sin detener la conversación. El hook instalado se ejecutó por stdin en un proyecto temporal con espacios en su ruta. Falta verificar una spec completa dentro de Claude Code real; no se hicieron llamadas al modelo ni se aprobó ningún trabajo de producto.
 
 Cambio solicitado el 22/09/2026: el flujo habitual hereda el modelo de la sesión principal y conserva esfuerzo Extra (`xhigh`). Sustituye la selección fija de Opus 5 del 19/09. No requiere repetir setup; abre una sesión nueva para cargar las definiciones actualizadas.
+
+Cambio solicitado el 31/12/2026: implementador y QA pasan de `xhigh` a `high` también en el carril completo. Es una prueba: `metrics` registra el esfuerzo, la duración y los ciclos de cada trabajo para compararlos con los anteriores. Para revertirlo basta la línea `effort` de los dos agentes.
 
 ### Recibos y medición local
 

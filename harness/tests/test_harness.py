@@ -344,13 +344,13 @@ class HarnessTests(unittest.TestCase):
         (self.root/'harness/config.json').write_text(json.dumps(cfg))
         session={'id':'abcd1234','sessionId':'real-session-id','cwd':str(self.root),'state':'blocked'}
         result=subprocess.CompletedProcess([],0,'backgrounded · abcd1234\n  claude attach abcd1234\n','')
-        with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'paid-secret'}), patch.object(h, 'run', return_value=json.dumps([session])), patch('subprocess.run', return_value=result) as call:
+        with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'paid-secret', 'CLAUDE_CODE_EFFORT_LEVEL': 'low'}), patch.object(h, 'run', return_value=json.dumps([session])), patch('subprocess.run', return_value=result) as call:
             h.launch(self.s, True)
         argv = call.call_args.args[0]
         self.assertIn('--bg', argv)
         self.assertEqual(argv[argv.index('--model') + 1], 'claude-opus-5-6')
         self.assertEqual(argv[argv.index('--effort') + 1], 'xhigh')
-        self.assertEqual(call.call_args.kwargs['env']['CLAUDE_CODE_EFFORT_LEVEL'], 'xhigh')
+        self.assertNotIn('CLAUDE_CODE_EFFORT_LEVEL', call.call_args.kwargs['env'])
         self.assertEqual(call.call_args.kwargs['env']['CLAUDE_CODE_SUBAGENT_MODEL'], 'claude-opus-5-6')
         self.assertNotIn('--session-id', argv)
         self.assertNotIn('-p', argv)

@@ -1653,7 +1653,7 @@ def launch_native(s, background):
         if key.startswith(('ANTHROPIC_', 'CLAUDE_CODE_USE_')):
             env.pop(key)
     env['CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'] = '1'
-    env['CLAUDE_CODE_EFFORT_LEVEL'] = 'xhigh'
+    env.pop('CLAUDE_CODE_EFFORT_LEVEL', None)  # It would override the effort each agent declares.
     env['CLAUDE_CODE_SUBAGENT_MODEL'] = 'claude-opus-5-6'
     was_launched = s.get('launched', False)
     s['launched'] = True
